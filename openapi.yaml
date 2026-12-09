@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.8.2
+  version: 2.9.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -516,6 +516,10 @@ tags:
 
       |---|
 
+      | **2.9.0** · 2026-12-09 · Infothek-Lesezeichen (`PUT|DELETE /infothek/{id}/lesezeichen`, `gemerkt_am`,
+      `?gemerkt=true`), Kontaktliste mit Filtern `angefordert`, `formular`, `kampagne` und Zählern (`GET /contacts/facets`),
+      `katalog_*` und `kampagne` an Listenzeilen; `POST /contacts/{id}/assign` antwortet 200 auch beim Abgeben. |
+
       | **2.8.2** · 2026-12-09 · Offene Kontakte zuweisen: `GET /contacts?unassigned=true` (Leitung) und
       `POST /contacts/{id}/assign`; Tags (`GET /tags`, `POST|DELETE /contacts/{id}/tags`), `contact.nummer` in
       `/tasks`, `participants` in `GET /chat/threads`, Infothek `archiv_ab` und `gesehen_von`, `kampagne` an der Akte, Push-Ruhezeit `ruhezeit` in `/notification-preferences`. |
@@ -773,6 +777,24 @@ paths:
             `sort` wird dabei nicht beachtet."
           schema:
             type: boolean
+        - name: angefordert
+          in: query
+          required: false
+          description: "Kommaliste, ODER-verknüpft: `katalog_digital`, `katalog_print`."
+          schema:
+            type: string
+        - name: formular
+          in: query
+          required: false
+          description: Webformular, über das der Kontakt kam (z. B. `bbh.de-katalog`); Werte aus `GET /contacts/facets`.
+          schema:
+            type: string
+        - name: kampagne
+          in: query
+          required: false
+          description: Kampagne (UTM campaign), exakt; Werte aus `GET /contacts/facets`.
+          schema:
+            type: string
       responses:
         "200":
           description: Seite mit Kontakten
@@ -1271,7 +1293,8 @@ paths:
       description: "Setzt den Berater eines Kontakts wie im Web (zuweisung_setzen): Verlaufseintrag, Benachrichtigung
         und Push an den Berater. Dürfen: Manager, Admin und Kalkulation an jedem Kontakt, ein Hausberater an Kontakten,
         an denen er eingetragen ist (sonst 403). user_id muss im Mandanten zuständig sein können, sonst 400
-        `zustaendig_ungueltig`."
+        `zustaendig_ungueltig`. Sieht der Aufrufer den Kontakt danach nicht mehr (Hausberater gibt ab), antwortet
+        die API 200 mit `{id, hausberater_user_id, abgegeben: true}`."
       security:
         - bearerAuth: []
       parameters:
@@ -3448,6 +3471,12 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: gemerkt
+          in: query
+          required: false
+          description: "`true` = nur gemerkte Beiträge, aktuelle und archivierte, nach gemerkt_am absteigend."
+          schema:
+            type: boolean
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -3512,6 +3541,104 @@ paths:
           $ref: "#/components/responses/F401"
         "404":
           $ref: "#/components/responses/F404"
+  /infothek/{id}/lesezeichen:
+    put:
+      tags:
+        - Infothek
+      operationId: setInfothekBookmark
+      summary: Beitrag merken [MITARBEITER]
+      description: Idempotent. Lesezeichen gelten je Nutzer und Mandant.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Gemerkt
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+    delete:
+      tags:
+        - Infothek
+      operationId: deleteInfothekBookmark
+      summary: Lesezeichen entfernen [MITARBEITER]
+      description: Auch 204, wenn es kein Lesezeichen gab.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Entfernt
+  /contacts/facets:
+    get:
+      tags:
+        - Kontakte
+      operationId: contactFacets
+      summary: Zähler je Filterwert [MITARBEITER]
+      description: "Dieselben Query-Parameter und dieselbe Berater-Grenze wie `GET /contacts` (ohne page/limit/sort).
+        Gezählt wird unter allen gesetzten Filtern. Hausberater zählen nur eigene Kontakte."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Zähler
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  status:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  pipeline_stage:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  source:
+                    description: Schlüssel = lead_source_id
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  tag:
+                    description: Schlüssel = Tag-Name
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  angefordert:
+                    type: object
+                    properties:
+                      katalog_digital:
+                        type: integer
+                      katalog_print:
+                        type: integer
+                  formular:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  kampagne:
+                    type: object
+                    additionalProperties:
+                      type: integer
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
   /infothek/{id}/gelesen:
     post:
       tags:
@@ -4253,6 +4380,29 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Koordinaten"
             - type: "null"
+        katalog_digital:
+          type:
+            - boolean
+            - "null"
+        katalog_print:
+          type:
+            - boolean
+            - "null"
+        kampagne:
+          type: object
+          properties:
+            source:
+              type:
+                - string
+                - "null"
+            medium:
+              type:
+                - string
+                - "null"
+            campaign:
+              type:
+                - string
+                - "null"
     Kontakt:
       type: object
       properties:
@@ -5825,6 +5975,12 @@ components:
         gesehen_von:
           description: Zahl der Mitarbeitenden, die den Beitrag geöffnet haben (ohne Namen).
           type: integer
+        gemerkt_am:
+          description: Lesezeichen des Aufrufers (null = nicht gemerkt).
+          type:
+            - string
+            - "null"
+          format: date-time
         angeheftet:
           type: boolean
         archiviert:
