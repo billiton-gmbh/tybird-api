@@ -518,7 +518,8 @@ tags:
 
       | **2.8.1** · 2026-12-09 · Hausberater dürfen Dokumente ihrer eigenen Kontakte freigeben
       (`PATCH /contacts/{id}/documents/{docId}/visibility`), `GET /chat/threads` liefert je Gespräch `contact` und
-      `assigned_advisor`, neu `POST /notifications/read-all`; bei `GET /notifications?unread=true` zählt
+      `assigned_advisor`, neu `POST /notifications/read-all`, `POST /contacts/{id}/documents` (Foto oder Scan, bis 10 MB),
+      `GET /contacts/{id}/planning`, `koordinaten` (PLZ-Mittelpunkt) an Kontakten; bei `GET /notifications?unread=true` zählt
       `pagination.total` die ungelesenen. |
 
       | **2.8.0** · 2026-12-09 · App-API für die mobile App (Vertrag; die Endpunkte gehen gruppenweise live, sobald die
@@ -1186,6 +1187,92 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/DokumentIntern"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+        "500":
+          $ref: "#/components/responses/F500"
+    post:
+      tags:
+        - Dokumente
+      operationId: uploadContactDocument
+      summary: Foto oder Scan ablegen [MITARBEITER]
+      description: "Legt ein internes Dokument an (visibility internal). Bis 10 MB, sonst 413 payload_too_large.
+        Erlaubt: image/jpeg, image/png, application/pdf. Wer den Kontakt führt (Berater: eigene Kontakte), Leitung,
+        Kalkulation; sonst 404. category ohne Angabe: Foto bei Bildern, Scan bei PDF."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - file_name
+                - content_type
+                - data_url
+              properties:
+                file_name:
+                  type: string
+                content_type:
+                  type: string
+                  enum:
+                    - image/jpeg
+                    - image/png
+                    - application/pdf
+                data_url:
+                  type: string
+                  description: "data:<content_type>;base64,..."
+                title:
+                  type: string
+                category:
+                  type: string
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DokumentIntern"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+        "413":
+          description: Datei größer als 10 MB
+        "500":
+          $ref: "#/components/responses/F500"
+  /contacts/{id}/planning:
+    get:
+      tags:
+        - Kontakte
+      operationId: getContactPlanning
+      summary: Planung eines Kontakts [MITARBEITER]
+      description: Planungseinträge wie im CRM (get_planung), sortiert nach Gruppe und Datum. Leere Liste, wenn nichts geplant ist. Sehen darf, wer den Kontakt betreut, dazu Kalkulation, Innendienst und Leitung; sonst 403 oder 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      responses:
+        "200":
+          description: Planung
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlanungEintrag"
         "401":
           $ref: "#/components/responses/F401"
         "403":
@@ -4003,6 +4090,11 @@ components:
         vorgang_beendet:
           type: boolean
           description: Gewonnen, verloren oder bewusst ohne nächsten Schritt
+        koordinaten:
+          description: Für die Karte. Mittelpunkt der PLZ (quelle plz), keine Hausadresse. null ohne gültige PLZ.
+          oneOf:
+            - $ref: "#/components/schemas/Koordinaten"
+            - type: "null"
     Kontakt:
       type: object
       properties:
@@ -4150,6 +4242,11 @@ components:
         vorgang_beendet:
           type: boolean
           description: Gewonnen, verloren oder bewusst ohne nächsten Schritt
+        koordinaten:
+          description: Für die Karte. Mittelpunkt der PLZ (quelle plz), keine Hausadresse. null ohne gültige PLZ.
+          oneOf:
+            - $ref: "#/components/schemas/Koordinaten"
+            - type: "null"
         hausberater:
           oneOf:
             - type: object
@@ -4385,6 +4482,65 @@ components:
             - string
             - "null"
           description: Gilt fünf Minuten
+    Koordinaten:
+      type: object
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+        quelle:
+          type: string
+          enum:
+            - plz
+    PlanungEintrag:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        gruppe:
+          type: string
+          description: Planungsgruppe wie im CRM (z. B. Grundriss, Bemusterung).
+        geplant_am:
+          type:
+            - string
+            - "null"
+          format: date
+        runden:
+          type:
+            - integer
+            - "null"
+        notiz:
+          type:
+            - string
+            - "null"
+        mitarbeiter:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type:
+                    - string
+                    - "null"
+            - type: "null"
+        fertig_am:
+          type:
+            - string
+            - "null"
+        gesetzt_am:
+          type:
+            - string
+            - "null"
+          format: date-time
+        geaendert_am:
+          type:
+            - string
+            - "null"
+          format: date-time
     DokumentIntern:
       type: object
       properties:
