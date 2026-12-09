@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.8.1
+  version: 2.8.2
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -516,6 +516,9 @@ tags:
 
       |---|
 
+      | **2.8.2** · 2026-12-09 · Offene Kontakte zuweisen: `GET /contacts?unassigned=true` (Leitung) und
+      `POST /contacts/{id}/assign`. |
+
       | **2.8.1** · 2026-12-09 · Hausberater dürfen Dokumente ihrer eigenen Kontakte freigeben
       (`PATCH /contacts/{id}/documents/{docId}/visibility`), `GET /chat/threads` liefert je Gespräch `contact` und
       `assigned_advisor`, neu `POST /notifications/read-all`, `POST /contacts/{id}/documents` (Foto oder Scan, bis 10 MB),
@@ -759,6 +762,14 @@ paths:
           in: query
           required: false
           description: "`true` = auch als Spam erkannte Kontakte"
+          schema:
+            type: boolean
+        - name: unassigned
+          in: query
+          required: false
+          description: "`true` = nur offene Kontakte ohne Berater (nicht gewonnen, verloren oder zusammengeführt),
+            neueste zuerst; dieselbe Menge wie `kpi.ohne_zuweisung` in `/team`. Nur Manager und Admins, sonst 403.
+            `sort` wird dabei nicht beachtet."
           schema:
             type: boolean
       responses:
@@ -1248,6 +1259,51 @@ paths:
           $ref: "#/components/responses/F404"
         "413":
           description: Datei größer als 10 MB
+        "500":
+          $ref: "#/components/responses/F500"
+  /contacts/{id}/assign:
+    post:
+      tags:
+        - Kontakte
+      operationId: assignContact
+      summary: Berater zuweisen [MITARBEITER]
+      description: "Setzt den Berater eines Kontakts wie im Web (zuweisung_setzen): Verlaufseintrag, Benachrichtigung
+        und Push an den Berater. Nur Manager und Admins (403). user_id muss im Mandanten zuständig sein können, sonst
+        400 `zustaendig_ungueltig`."
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - user_id
+              properties:
+                user_id:
+                  type: string
+                  format: uuid
+                grund:
+                  type: string
+                  description: Erscheint im Verlauf, Vorgabe "Zugewiesen in der App".
+      responses:
+        "200":
+          description: Kontakt nach der Zuweisung
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Kontakt"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
         "500":
           $ref: "#/components/responses/F500"
   /contacts/{id}/planning:
