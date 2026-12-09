@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.7.1
+  version: 2.8.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -122,6 +122,16 @@ tags:
     description: Ein Gespräch je Kontakt zwischen Kunde und Team. `[KUNDE]` eigenes Gespräch · `[MITARBEITER]` Posteingang.
   - name: Benachrichtigungen
     description: "`[BEIDE]` Benachrichtigungen, Push-Geräte, Einstellungen."
+  - name: Pipeline
+    description: "`[MITARBEITER]` Stufen, gewonnen, verloren."
+  - name: Termine
+    description: "`[MITARBEITER]` Terminarten und eigene Termine."
+  - name: Infothek
+    description: "`[MITARBEITER]` Beiträge und Dateien der Infothek lesen."
+  - name: Mail
+    description: "`[MITARBEITER]` Mails an Kontakte über das Postfach des CRM."
+  - name: Team
+    description: "`[MITARBEITER]` Mitarbeiter des Mandanten, Übersicht für Manager."
   - name: Support
     description: >
       Support-API v1. Ein Produkt meldet Fehler, Fragen und Ideen seiner Nutzer an den Helpdesk von billiton und zeigt
@@ -506,6 +516,13 @@ tags:
 
       |---|
 
+      | **2.8.0** · 2026-12-09 · App-API für die mobile App (Vertrag; die Endpunkte gehen gruppenweise live, sobald die
+      Function `api` deployt ist): Kontakt anlegen und ändern mit Dublette per E-Mail (`POST /contacts`,
+      `PATCH /contacts/{id}`, `GET /contacts/check-email`), Verlauf, Notiz, Anruf, Stufe, gewonnen und verloren
+      (`/contacts/{id}/timeline|notes|calls|stage`, `/pipeline/stages`, `/pipeline/loss-reasons`), Aufgabe anlegen und
+      mit Folge erledigen (`POST /tasks`, `PATCH /tasks/{id}` mit `folge`/`ergebnis`, `/task-types`), Termine
+      (`/appointment-types`, `/appointments`), Infothek, Mail, Team, Mandantwechsel; Kontaktliste mit mehr Filtern,
+      Sortierung und `nummer`, `tags`, `naechste_aufgabe`. |
       | **2.7.1** · 2026-11-27 · Support-API: Anfragen tragen `quelle` (`produkt` oder `support`: vom Team erfasst, mit `erfasst_von`, etwa nach
       einem Anruf) und `eingang_ueber`. `sicht=kunde` liefert auch die vom Team erfassten Anfragen des Kunden. Neuer
       Parameter `melder_email` an `GET /tickets` und `GET /tickets/{id}`. Eine alte Kunden-Kennung bleibt gültig, wenn das Team
@@ -667,26 +684,58 @@ paths:
         - name: search
           in: query
           required: false
-          description: Suche in Vorname, Nachname, E-Mail und Ort
+          description: Suche in Vorname, Nachname, E-Mail, Ort, Telefon und Kontaktnummer
           schema:
             type: string
         - name: status
           in: query
           required: false
-          description: Nur dieser Kontaktstatus
+          description: >-
+            Kontaktstatus, mehrere mit Komma (`neu,in_qualifizierung`). Werte: neu, in_qualifizierung, qualifiziert,
+            pool, gewonnen, verloren, tot, abgesagt, im_bau, uebergeben
+          schema:
+            type: string
+        - name: pipeline_stage
+          in: query
+          required: false
+          description: Stufenschlüssel, mehrere mit Komma
+          schema:
+            type: string
+        - name: source
+          in: query
+          required: false
+          description: Quelle (Kennung aus `GET /lead-sources`)
+          schema:
+            type: string
+            format: uuid
+        - name: plz
+          in: query
+          required: false
+          description: PLZ-Anfang, etwa `35`
+          schema:
+            type: string
+        - name: created_after
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: tag
+          in: query
+          required: false
+          description: Tag-Name
+          schema:
+            type: string
+        - name: sort
+          in: query
+          required: false
+          description: "`created_at` (neueste zuerst, Vorgabe), `name` (Nachname A-Z), `next_task` (nächste fällige Aufgabe zuerst)"
           schema:
             type: string
             enum:
-              - neu
-              - in_qualifizierung
-              - qualifiziert
-              - pool
-              - gewonnen
-              - verloren
-              - tot
-              - abgesagt
-              - im_bau
-              - uebergeben
+              - created_at
+              - name
+              - next_task
         - name: assigned_to
           in: query
           required: false
@@ -728,6 +777,47 @@ paths:
           $ref: "#/components/responses/F403"
         "500":
           $ref: "#/components/responses/F500"
+    post:
+      tags:
+        - Kontakte
+      operationId: createContact
+      summary: Kontakt anlegen [MITARBEITER]
+      description: >-
+        Legt Kontakt und Hauptperson an. Zuständig wird der Anlegende (Berater), außer ein Manager nennt
+        `hausberater_user_id`. Dubletten nur per E-Mail: gibt es die E-Mail im Mandanten schon, antwortet der Server
+        409 `duplicate_email` mit `existing` und legt nichts an.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KontaktNeu"
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Kontakt"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "409":
+          description: E-Mail gibt es schon
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    $ref: "#/components/schemas/Fehler/properties/error"
+                  existing:
+                    $ref: "#/components/schemas/KontaktTreffer"
   /contacts/{id}:
     get:
       tags:
@@ -768,6 +858,39 @@ paths:
           $ref: "#/components/responses/F404"
         "500":
           $ref: "#/components/responses/F500"
+    patch:
+      tags:
+        - Kontakte
+      operationId: updateContact
+      summary: Kontakt ändern [MITARBEITER]
+      description: >-
+        Felder der Hauptperson und die Adresse. Nur genannte Felder ändern sich; `null` leert. Ändert sich die E-Mail auf
+        eine, die es im Mandanten schon gibt: 409 `duplicate_email` mit `existing`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KontaktAenderung"
+      responses:
+        "200":
+          description: Kontakt nach der Änderung
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Kontakt"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          $ref: "#/components/responses/F409"
   /contacts/{id}/tasks:
     get:
       tags:
@@ -868,6 +991,68 @@ paths:
           $ref: "#/components/responses/F403"
         "500":
           $ref: "#/components/responses/F500"
+    post:
+      tags:
+        - Aufgaben
+      operationId: createTask
+      summary: Aufgabe anlegen [MITARBEITER]
+      description: >-
+        Zuständig ist der Anfragende, außer `assignee_id` nennt einen anderen aktiven Mitarbeiter des Mandanten
+        (`GET /users`). `task_type` aus `GET /task-types`, Vorgabe `custom`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+              properties:
+                title:
+                  type: string
+                task_type:
+                  type: string
+                  default: custom
+                contact_id:
+                  type:
+                    - string
+                    - "null"
+                  format: uuid
+                due_at:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+                description:
+                  type:
+                    - string
+                    - "null"
+                priority:
+                  type: string
+                  enum:
+                    - low
+                    - normal
+                    - high
+                    - urgent
+                  default: normal
+                assignee_id:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AufgabeMitKontakt"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
   /tasks/{id}:
     patch:
       tags:
@@ -875,11 +1060,14 @@ paths:
       operationId: updateTask
       summary: Aufgabe ändern [MITARBEITER]
       description: >-
-        Erledigen, verschieben, beschreiben. Nur die **eigene** (zugewiesene) Aufgabe, sonst 403. Mit API-Schlüssel
-        immer 403: Schreiben braucht eine Person.
+        Erledigen, verschieben, beschreiben, umbenennen, weitergeben. Wer die Aufgabe im CRM abschließen darf
+        (Zuständiger, Manager, Gruppe), darf das hier auch; sonst 403. Mit API-Schlüssel immer 403.
 
 
-        `status: done` setzt `completed_at` selbst. Andere Felder als die genannten antworten mit 400.
+        **Erledigen** (`status: done`) folgt der Regel des CRM: hängt die Aufgabe an einem Kontakt und ist sie dessen
+        letzte offene, braucht es genau eines von `folge` (neue Aufgabe) oder `ergebnis` (gewonnen oder verloren),
+        sonst 409 `folge_noetig`. Ist der Vorgang schon beendet oder gibt es weitere offene Aufgaben, genügt
+        `status: done` allein. Die Antwort trägt dann `folge_task_id`. Andere Felder als die genannten: 400.
       security:
         - bearerAuth: []
       parameters:
@@ -925,15 +1113,35 @@ paths:
                   type:
                     - string
                     - "null"
+                title:
+                  type: string
+                assignee_id:
+                  type: string
+                  format: uuid
+                folge:
+                  $ref: "#/components/schemas/FolgeAufgabe"
+                ergebnis:
+                  $ref: "#/components/schemas/Verkaufsergebnis"
             example:
               status: done
+              folge:
+                title: Nachfassen nach Termin
+                due_at: "2026-12-15T09:00:00+01:00"
       responses:
         "200":
           description: Geänderte Aufgabe
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Aufgabe"
+                allOf:
+                  - $ref: "#/components/schemas/Aufgabe"
+                  - type: object
+                    properties:
+                      folge_task_id:
+                        type:
+                          - string
+                          - "null"
+                        format: uuid
         "400":
           $ref: "#/components/responses/F400"
         "401":
@@ -2333,6 +2541,983 @@ paths:
       servers:
         - url: https://agrctimmaaoywlsuoglc.supabase.co/functions/v1/support/v1
           description: Support-API
+  /contacts/check-email:
+    get:
+      tags:
+        - Kontakte
+      operationId: checkContactEmail
+      summary: Dublette per E-Mail prüfen [MITARBEITER]
+      description: >-
+        Für den Hinweis beim Tippen. Sucht im ganzen Mandanten nach einer Person mit genau dieser E-Mail (Groß- und
+        Kleinschreibung egal). Dubletten erkennt die App nur über die E-Mail. `eigener` sagt, ob der Anfragende den
+        gefundenen Kontakt öffnen darf; sonst zeigt die App nur Name und Nummer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema:
+            type: string
+            format: email
+      responses:
+        "200":
+          description: Treffer oder null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  existing:
+                    oneOf:
+                      - $ref: "#/components/schemas/KontaktTreffer"
+                      - type: "null"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+  /contacts/{id}/timeline:
+    get:
+      tags:
+        - Kontakte
+      operationId: getContactTimeline
+      summary: Verlauf eines Kontakts [MITARBEITER]
+      description: >-
+        Neueste zuerst. Weiterblättern mit `before` = `next_before` der vorigen Antwort (Zeitstempel, kein
+        Seitenzähler, damit neue Einträge nichts verschieben). Angeheftete Notizen kommen einmal oben unter
+        `angeheftet`. Die App gruppiert nach Tag in Europe/Berlin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Einträge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VerlaufEintrag"
+                  angeheftet:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/VerlaufEintrag"
+                  next_before:
+                    type:
+                      - string
+                      - "null"
+                    format: date-time
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /contacts/{id}/notes:
+    post:
+      tags:
+        - Kontakte
+      operationId: createContactNote
+      summary: Notiz anlegen [MITARBEITER]
+      description: Schreibt eine Notiz in den Verlauf. Wer den Kontakt sieht und bearbeiten darf, darf das.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - text
+              properties:
+                text:
+                  type: string
+                  maxLength: 20000
+                art:
+                  type: string
+                  enum:
+                    - notiz
+                    - gespraech
+                    - vor_ort
+                    - telefonat
+                  default: notiz
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerlaufEintrag"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /contacts/{id}/calls:
+    post:
+      tags:
+        - Kontakte
+      operationId: logContactCall
+      summary: Anruf nacherfassen [MITARBEITER]
+      description: >-
+        Hält ein Telefonat im Verlauf fest (ohne Aufnahme). Mit `folge` entsteht in einem Zug eine Aufgabe am Kontakt
+        für den Anrufer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - ergebnis
+              properties:
+                richtung:
+                  type: string
+                  enum:
+                    - ausgehend
+                    - eingehend
+                  default: ausgehend
+                ergebnis:
+                  type: string
+                  enum:
+                    - erreicht
+                    - nicht_erreicht
+                    - mailbox
+                    - besetzt
+                dauer_s:
+                  type:
+                    - integer
+                    - "null"
+                  minimum: 0
+                text:
+                  type:
+                    - string
+                    - "null"
+                zeit:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+                  description: Wann telefoniert wurde, Vorgabe jetzt
+                folge:
+                  $ref: "#/components/schemas/FolgeAufgabe"
+      responses:
+        "201":
+          description: Erfasst
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eintrag:
+                    $ref: "#/components/schemas/VerlaufEintrag"
+                  folge_task_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /contacts/{id}/stage:
+    patch:
+      tags:
+        - Pipeline
+      operationId: setContactStage
+      summary: Stufe setzen, gewonnen oder verloren [MITARBEITER]
+      description: >-
+        Genau eines von beidem: `stage` (Schlüssel aus `GET /pipeline/stages`) oder `verkaufsergebnis`. Nur der
+        zuständige Berater oder ein Manager. Regeln wie im CRM: **gewonnen** wird gemeldet und von einem Manager
+        bestätigt (`abschluss.art` = `gewonnen_gemeldet`), **verloren** braucht einen Grund aus
+        `GET /pipeline/loss-reasons`, bei `sonstiges` eine Bemerkung. Offene Aufgaben schließt der Server.
+
+
+        Fehlercodes (400/409): `stufe_unbekannt` (mit `stufen`), `keine_pipeline`, `abgeschlossen`, `grund_fehlt`,
+        `bemerkung_fehlt`, `wert_fehlt`, `vertragsdatum_fehlt`, `vertragsdatum_zukunft`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stage:
+                  type: string
+                bemerkung:
+                  type:
+                    - string
+                    - "null"
+                verkaufsergebnis:
+                  $ref: "#/components/schemas/Verkaufsergebnis"
+            examples:
+              stufe:
+                value:
+                  stage: angebot
+                  bemerkung: Angebot am 12.12. besprochen
+              verloren:
+                value:
+                  verkaufsergebnis:
+                    art: verloren
+                    grund: kein_grundstueck
+      responses:
+        "200":
+          description: Kontakt nach der Änderung
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Kontakt"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          $ref: "#/components/responses/F409"
+  /pipeline/stages:
+    get:
+      tags:
+        - Pipeline
+      operationId: listPipelineStages
+      summary: Stufen der Pipelines [MITARBEITER]
+      description: >-
+        Aktive Pipelines des Mandanten mit ihren Stufen in Reihenfolge. Mit `contact_id` nur die Pipeline dieses
+        Kontakts, die aktuelle Stufe trägt `aktuell: true`. Gewonnen und verloren sind keine Stufen, sondern
+        `verkaufsergebnis` in `PATCH /contacts/{id}/stage`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: contact_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Pipelines
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Pipeline"
+        "401":
+          $ref: "#/components/responses/F401"
+  /pipeline/loss-reasons:
+    get:
+      tags:
+        - Pipeline
+      operationId: listLossReasons
+      summary: Gründe für verloren [MITARBEITER]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Gründe
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        name:
+                          type: string
+                        bemerkung_pflicht:
+                          type: boolean
+        "401":
+          $ref: "#/components/responses/F401"
+  /task-types:
+    get:
+      tags:
+        - Aufgaben
+      operationId: listTaskTypes
+      summary: Aufgabenarten [MITARBEITER]
+      description: Schlüssel für `task_type`, mit deutschem Namen und Vorschlägen für die Folgeaufgabe.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Arten
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        name:
+                          type: string
+                        folge_vorschlaege:
+                          type: array
+                          items:
+                            type: string
+        "401":
+          $ref: "#/components/responses/F401"
+  /lead-sources:
+    get:
+      tags:
+        - Kontakte
+      operationId: listLeadSources
+      summary: Quellen für neue Kontakte [MITARBEITER]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Quellen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        gruppe:
+                          type:
+                            - string
+                            - "null"
+        "401":
+          $ref: "#/components/responses/F401"
+  /appointment-types:
+    get:
+      tags:
+        - Termine
+      operationId: listAppointmentTypes
+      summary: Terminarten [MITARBEITER]
+      description: Aktive Terminarten des Mandanten und eigene Vorlagen. BBH zum Beispiel Erstgespräch 60, Baustellenbesuch 90, Beratungsgespräch (Zoom) 45 Minuten.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Arten
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Terminart"
+        "401":
+          $ref: "#/components/responses/F401"
+  /appointments:
+    get:
+      tags:
+        - Termine
+      operationId: listAppointments
+      summary: Termine [MITARBEITER]
+      description: >-
+        Eigene Termine im Zeitraum, nach `start_at` sortiert. Manager und Admins können mit `user_id` die Termine
+        einer anderen Person lesen. Mit `contact_id` alle Termine dieses Kontakts, die der Anfragende sehen darf.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: contact_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: user_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Termine
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Termin"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+    post:
+      tags:
+        - Termine
+      operationId: createAppointment
+      summary: Termin anlegen [MITARBEITER]
+      description: >-
+        Für den Anfragenden. Ohne `end_at` gilt die Dauer der Terminart. Überschneidet sich der Termin mit einem
+        eigenen bestätigten Termin: 409 `ueberschneidung` mit `termin`, außer `trotzdem: true`. Ein Eintrag im
+        Verlauf des Kontakts entsteht. `send_invite` ist vorgesehen, verschickt aber noch nichts (Antwort
+        `einladung_gesendet: false`), bis der Versand an Kunden freigegeben ist.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - type_id
+                - start_at
+              properties:
+                type_id:
+                  type: string
+                  format: uuid
+                contact_id:
+                  type:
+                    - string
+                    - "null"
+                  format: uuid
+                start_at:
+                  type: string
+                  format: date-time
+                end_at:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+                location:
+                  type:
+                    - string
+                    - "null"
+                notes:
+                  type:
+                    - string
+                    - "null"
+                send_invite:
+                  type: boolean
+                  default: false
+                trotzdem:
+                  type: boolean
+                  default: false
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Termin"
+                  - type: object
+                    properties:
+                      einladung_gesendet:
+                        type: boolean
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          $ref: "#/components/responses/F409"
+  /appointments/{id}:
+    patch:
+      tags:
+        - Termine
+      operationId: updateAppointment
+      summary: Termin verschieben oder absagen [MITARBEITER]
+      description: Eigener Termin oder als Manager. Verschieben setzt `status` auf `rescheduled`, Absagen auf `cancelled`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                start_at:
+                  type: string
+                  format: date-time
+                end_at:
+                  type: string
+                  format: date-time
+                location:
+                  type:
+                    - string
+                    - "null"
+                notes:
+                  type:
+                    - string
+                    - "null"
+                status:
+                  type: string
+                  enum:
+                    - cancelled
+      responses:
+        "200":
+          description: Termin
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Termin"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /infothek:
+    get:
+      tags:
+        - Infothek
+      operationId: listInfothek
+      summary: Beiträge der Infothek [MITARBEITER]
+      description: >-
+        Veröffentlichte und erschienene Beiträge, die die Rolle des Anfragenden sehen darf, angeheftete zuerst, dann
+        neueste. Nur wenn das Modul `infothek` in `GET /me` an ist, sonst 403. Archivierte nur mit `archiv=true`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: rubrik
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: reihe
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: archiv
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Seite mit Beiträgen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InfothekBeitragKurz"
+                  rubriken:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        symbol:
+                          type:
+                            - string
+                            - "null"
+                        farbe:
+                          type:
+                            - string
+                            - "null"
+                  pagination:
+                    $ref: "#/components/schemas/Seiten"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+  /infothek/{id}:
+    get:
+      tags:
+        - Infothek
+      operationId: getInfothekBeitrag
+      summary: Ein Beitrag mit Dateien [MITARBEITER]
+      description: >-
+        Dateien mit signierten Adressen (5 Minuten gültig). `weitergabe: mails` darf an Kunden (über `POST /mail` mit
+        `infothek_datei_id`), `intern` nie - die App bietet dafür kein Teilen an. Videos sind nie Mail-Anhang.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Beitrag
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfothekBeitrag"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /infothek/{id}/gelesen:
+    post:
+      tags:
+        - Infothek
+      operationId: markInfothekGelesen
+      summary: Geöffnet oder bestätigt [MITARBEITER]
+      description: >-
+        Erstes Öffnen setzt `geoeffnet_am`. `bestaetigt: true` bestätigt einen Beitrag mit Lesebestätigung.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bestaetigt:
+                  type: boolean
+                fortschritt:
+                  type: object
+                  description: Frei, etwa Abspielstand je Datei
+      responses:
+        "204":
+          description: Gespeichert
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /mail/templates:
+    get:
+      tags:
+        - Mail
+      operationId: listMailTemplates
+      summary: Bausteine für Mails an Kunden [MITARBEITER]
+      description: Vorlagen der Ebene Berater, die der Anfragende nutzen darf.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Vorlagen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        name:
+                          type: string
+                        betreff:
+                          type:
+                            - string
+                            - "null"
+                        html:
+                          type:
+                            - string
+                            - "null"
+                          description: Inhalt der Vorlage (HTML, mit Platzhaltern wie im CRM)
+                        text:
+                          type:
+                            - string
+                            - "null"
+                          description: Dieselbe Vorlage als Klartext für Vorschau und Bearbeiten in der App
+                        kategorie:
+                          type:
+                            - string
+                            - "null"
+        "401":
+          $ref: "#/components/responses/F401"
+  /mail:
+    post:
+      tags:
+        - Mail
+      operationId: sendMail
+      summary: Mail an einen Kontakt senden [MITARBEITER]
+      description: >-
+        Reicht an den Mailversand des CRM durch (dasselbe Postfach, dieselben Regeln, Eintrag im Verlauf). Anhänge aus
+        der Infothek nur mit `weitergabe: mails`; eine interne Datei antwortet 400 `infothek_intern`. Fehlercodes
+        kommen unverändert aus dem Versand (zum Beispiel `kein_postfach`, `keine_empfaenger`, `mail_aus`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - contact_id
+              properties:
+                contact_id:
+                  type: string
+                  format: uuid
+                an:
+                  type: array
+                  description: Vorgabe die Hauptperson
+                  items:
+                    type: string
+                    format: email
+                betreff:
+                  type: string
+                text:
+                  type: string
+                  description: Klartext; Leerzeile = neuer Absatz, Zeilenumbruch bleibt erhalten
+                html:
+                  type: string
+                  description: Statt text, wenn die App HTML schickt
+                vorlage_id:
+                  type:
+                    - string
+                    - "null"
+                  format: uuid
+                infothek_datei_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                document_ids:
+                  type: array
+                  description: Dokumente des Kontakts als Anhang
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        "201":
+          description: Versendet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  gesendet_am:
+                    type: string
+                    format: date-time
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+  /users:
+    get:
+      tags:
+        - Team
+      operationId: listUsers
+      summary: Mitarbeiter des Mandanten [MITARBEITER]
+      description: Aktive Mitarbeiter für Zuweisen und Auswahl. Ohne Kontaktdaten.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Mitarbeiter
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        vorname:
+                          type:
+                            - string
+                            - "null"
+                        nachname:
+                          type:
+                            - string
+                            - "null"
+                        rolle:
+                          type: string
+        "401":
+          $ref: "#/components/responses/F401"
+  /team:
+    get:
+      tags:
+        - Team
+      operationId: getTeam
+      summary: Team-Übersicht [MITARBEITER]
+      description: >-
+        Nur Manager und Admins, sonst 403. Zahlen je Berater und für den Mandanten. „Heute" ist der Kalendertag in
+        Europe/Berlin. `aktivitaet_7t` ist der Anteil der letzten 7 Tage (0 bis 100), an denen der Berater
+        mindestens einen Eintrag im Verlauf geschrieben hat.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Übersicht
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeamUebersicht"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+  /me/tenants:
+    get:
+      tags:
+        - Identität
+      operationId: listMyTenants
+      summary: Meine Mandanten [MITARBEITER]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Mandanten mit Rolle
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        slug:
+                          type: string
+                        name:
+                          type: string
+                        rolle:
+                          type: string
+                        aktiv:
+                          type: boolean
+                          description: Der Mandant im aktuellen Token
+        "401":
+          $ref: "#/components/responses/F401"
+  /me/tenant:
+    post:
+      tags:
+        - Identität
+      operationId: switchTenant
+      summary: Mandant wechseln [MITARBEITER]
+      description: >-
+        Setzt den aktiven Mandanten. Der laufende Token gilt weiter für den alten Mandanten; danach den Token mit dem
+        Refresh-Token erneuern, dann gilt der neue.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - tenant_id
+              properties:
+                tenant_id:
+                  type: string
+                  format: uuid
+      responses:
+        "204":
+          description: Gewechselt, Token erneuern
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
 components:
   securitySchemes:
     bearerAuth:
@@ -2349,6 +3534,14 @@ components:
       scheme: bearer
       description: "Support-Schlüssel eines Produkts, `Authorization: Bearer tyb_live_…`. Nur im Backend des Produkts."
   parameters:
+    KontaktId:
+      name: id
+      in: path
+      required: true
+      description: Kontakt
+      schema:
+        type: string
+        format: uuid
     Page:
       name: page
       in: query
@@ -2425,6 +3618,16 @@ components:
             error:
               code: not_found
               message: Kontakt nicht gefunden.
+    F409:
+      description: Widerspricht dem Zustand, etwa schon abgeschlossen oder Dublette
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Fehler"
+          example:
+            error:
+              code: folge_noetig
+              message: Jede erledigte Aufgabe braucht einen Folgeschritt - oder die Entscheidung Gewonnen/Verloren.
     F500:
       description: Interner Fehler
       content:
@@ -2580,6 +3783,22 @@ components:
                     - "null"
                 role:
                   type: string
+                rolle_text:
+                  type: string
+                  description: Rolle zum Anzeigen, etwa „Hausberater" (Bezeichnung des Mandanten)
+                telefon:
+                  type:
+                    - string
+                    - "null"
+                karte_url:
+                  type:
+                    - string
+                    - "null"
+                  description: Öffentliche Visitenkarte; null = noch nicht eingerichtet
+                karte_erfassen_url:
+                  type:
+                    - string
+                    - "null"
             - type: "null"
         advisor:
           description: Nur für Kunden
@@ -2723,6 +3942,35 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Person"
             - type: "null"
+        nummer:
+          type:
+            - string
+            - "null"
+          description: Kontaktnummer des Mandanten, etwa B-01234
+        tags:
+          type: array
+          items:
+            type: string
+        offene_aufgaben:
+          type: integer
+        naechste_aufgabe:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                due_at:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+            - type: "null"
+        vorgang_beendet:
+          type: boolean
+          description: Gewonnen, verloren oder bewusst ohne nächsten Schritt
     Kontakt:
       type: object
       properties:
@@ -2841,6 +4089,102 @@ components:
               person_id:
                 type: string
                 format: uuid
+        nummer:
+          type:
+            - string
+            - "null"
+          description: Kontaktnummer des Mandanten, etwa B-01234
+        tags:
+          type: array
+          items:
+            type: string
+        offene_aufgaben:
+          type: integer
+        naechste_aufgabe:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                title:
+                  type: string
+                due_at:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+            - type: "null"
+        vorgang_beendet:
+          type: boolean
+          description: Gewonnen, verloren oder bewusst ohne nächsten Schritt
+        hausberater:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+            - type: "null"
+        pipeline:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                stufe_name:
+                  type:
+                    - string
+                    - "null"
+            - type: "null"
+        abschluss:
+          description: Verkaufsergebnis, sobald es eines gibt
+          oneOf:
+            - type: object
+              properties:
+                art:
+                  type: string
+                  enum:
+                    - gewonnen
+                    - gewonnen_gemeldet
+                    - verloren
+                grund:
+                  type:
+                    - string
+                    - "null"
+                am:
+                  type: string
+                  format: date-time
+            - type: "null"
+        quelle:
+          type:
+            - string
+            - "null"
+          description: Name der Quelle
+        werbe_einwilligung:
+          type:
+            - boolean
+            - "null"
+        werbe_einwilligung_am:
+          type:
+            - string
+            - "null"
+          format: date-time
+        infos:
+          type: array
+          description: Mandantenspezifische Angaben zur Anzeige, in Reihenfolge (etwa Budget, Haustyp, Grundstück)
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              value:
+                type: string
     Aufgabe:
       type: object
       properties:
@@ -3648,3 +4992,518 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Anhang"
+    KontaktTreffer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type:
+            - string
+            - "null"
+        nummer:
+          type:
+            - string
+            - "null"
+          description: Kontaktnummer, etwa B-01234
+        eigener:
+          type: boolean
+          description: Der Anfragende darf den Kontakt öffnen
+    KontaktNeu:
+      type: object
+      required:
+        - nachname
+      properties:
+        anrede:
+          type:
+            - string
+            - "null"
+          enum:
+            - frau
+            - herr
+            - familie
+            - firma
+            - null
+        vorname:
+          type:
+            - string
+            - "null"
+        nachname:
+          type: string
+        firma:
+          type:
+            - string
+            - "null"
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        phone_mobile:
+          type:
+            - string
+            - "null"
+        phone_landline:
+          type:
+            - string
+            - "null"
+        addr_street:
+          type:
+            - string
+            - "null"
+        addr_house_no:
+          type:
+            - string
+            - "null"
+        plz:
+          type:
+            - string
+            - "null"
+        ort:
+          type:
+            - string
+            - "null"
+        quelle_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+          description: >-
+            Aus `GET /lead-sources`. Ohne Angabe die Quelle „Manuell" des Mandanten, falls der Anfragende sie wählen
+            darf, sonst 400 `quelle_fehlt` (bei Büdenbender dürfen Berater „Manuell" nicht wählen - die App schickt
+            immer eine Quelle mit)
+        werbe_einwilligung:
+          type: boolean
+          default: false
+        notiz:
+          type:
+            - string
+            - "null"
+          description: Erste Notiz im Verlauf
+        hausberater_user_id:
+          type: string
+          format: uuid
+          description: Nur Manager und Admins
+        erste_aufgabe:
+          type: object
+          description: >-
+            Das CRM legt mit jedem neuen Kontakt eine erste Aufgabe an. Vorgabe „Erstkontakt aufnehmen", fällig
+            sofort.
+          properties:
+            title:
+              type: string
+            due_at:
+              type: string
+              format: date-time
+    KontaktAenderung:
+      type: object
+      properties:
+        anrede:
+          type:
+            - string
+            - "null"
+        vorname:
+          type:
+            - string
+            - "null"
+        nachname:
+          type: string
+        email:
+          type:
+            - string
+            - "null"
+          format: email
+        phone_mobile:
+          type:
+            - string
+            - "null"
+        phone_landline:
+          type:
+            - string
+            - "null"
+        addr_street:
+          type:
+            - string
+            - "null"
+        addr_house_no:
+          type:
+            - string
+            - "null"
+        plz:
+          type:
+            - string
+            - "null"
+        ort:
+          type:
+            - string
+            - "null"
+        werbe_einwilligung:
+          type: boolean
+    VerlaufEintrag:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        typ:
+          type: string
+          enum:
+            - note
+            - call
+            - mail
+            - chat
+            - stage
+            - task_done
+            - appointment
+            - created
+            - document
+            - system
+        titel:
+          type: string
+          description: >-
+            Kurze Überschrift auf Deutsch, etwa „Notiz", „Anruf - erreicht", „Stufe: Angebot"
+        text:
+          type:
+            - string
+            - "null"
+        zeit:
+          type: string
+          format: date-time
+        von:
+          type:
+            - string
+            - "null"
+          description: Name der Person; null bei System und Automatik
+        angeheftet:
+          type: boolean
+    FolgeAufgabe:
+      type:
+        - object
+        - "null"
+      required:
+        - title
+        - due_at
+      properties:
+        title:
+          type: string
+        due_at:
+          type: string
+          format: date-time
+        task_type:
+          type: string
+          default: follow_up
+        description:
+          type:
+            - string
+            - "null"
+        assignee_id:
+          type: string
+          format: uuid
+    Verkaufsergebnis:
+      type: object
+      required:
+        - art
+      properties:
+        art:
+          type: string
+          enum:
+            - gewonnen
+            - verloren
+        grund:
+          type: string
+          description: Bei verloren Pflicht, Schlüssel aus `GET /pipeline/loss-reasons`
+        bemerkung:
+          type:
+            - string
+            - "null"
+        hausbaupreis:
+          type:
+            - number
+            - "null"
+          description: Bei gewonnen; Pflicht, wenn der Mandant es verlangt
+        vertragsdatum:
+          type:
+            - string
+            - "null"
+          format: date
+        bauvorhaben_nummer:
+          type:
+            - string
+            - "null"
+    Pipeline:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        stufen:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              name:
+                type: string
+              farbe:
+                type:
+                  - string
+                  - "null"
+              status:
+                type:
+                  - string
+                  - "null"
+                description: Kontaktstatus, den die Stufe setzt
+              bemerkung_pflicht:
+                type: boolean
+              aktuell:
+                type: boolean
+    Terminart:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        duration_minutes:
+          type: integer
+        location:
+          type:
+            - string
+            - "null"
+        meeting_url:
+          type:
+            - string
+            - "null"
+        is_video:
+          type: boolean
+        eigene:
+          type: boolean
+          description: Persönliche Vorlage des Anfragenden
+    Termin:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        start_at:
+          type: string
+          format: date-time
+        end_at:
+          type: string
+          format: date-time
+        all_day:
+          type: boolean
+        status:
+          type: string
+          enum:
+            - confirmed
+            - cancelled
+            - rescheduled
+        location:
+          type:
+            - string
+            - "null"
+        meeting_url:
+          type:
+            - string
+            - "null"
+        notes:
+          type:
+            - string
+            - "null"
+        type_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        user_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        contact:
+          oneOf:
+            - type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type:
+                    - string
+                    - "null"
+                ort:
+                  type:
+                    - string
+                    - "null"
+            - type: "null"
+    InfothekBeitragKurz:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        titel:
+          type: string
+        kurz:
+          type:
+            - string
+            - "null"
+        rubrik:
+          type:
+            - string
+            - "null"
+        reihe:
+          type:
+            - string
+            - "null"
+        folge:
+          type:
+            - integer
+            - "null"
+        erscheint_am:
+          type:
+            - string
+            - "null"
+          format: date-time
+        angeheftet:
+          type: boolean
+        archiviert:
+          type: boolean
+        bestaetigen:
+          type: boolean
+          description: Der Beitrag verlangt eine Lesebestätigung
+        geoeffnet_am:
+          type:
+            - string
+            - "null"
+          format: date-time
+        bestaetigt_am:
+          type:
+            - string
+            - "null"
+          format: date-time
+        titelbild_url:
+          type:
+            - string
+            - "null"
+          description: Signiert, 5 Minuten
+        sendbar:
+          type: boolean
+          description: Mindestens eine Datei darf an Kunden (weitergabe mails, kein Video, kein Link)
+        arten:
+          type: array
+          description: Dateiarten im Beitrag
+          items:
+            type: string
+            enum:
+              - pdf
+              - video
+              - bild
+              - link
+              - datei
+    InfothekBeitrag:
+      allOf:
+        - $ref: "#/components/schemas/InfothekBeitragKurz"
+        - type: object
+          properties:
+            inhalt:
+              type:
+                - string
+                - "null"
+              description: Text des Beitrags (Markdown)
+            dateien:
+              type: array
+              items:
+                $ref: "#/components/schemas/InfothekDatei"
+    InfothekDatei:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        dateiname:
+          type:
+            - string
+            - "null"
+        art:
+          type: string
+          enum:
+            - pdf
+            - video
+            - bild
+            - link
+            - datei
+        mime:
+          type:
+            - string
+            - "null"
+        groesse:
+          type:
+            - integer
+            - "null"
+        dauer_sek:
+          type:
+            - integer
+            - "null"
+        beschreibung:
+          type:
+            - string
+            - "null"
+        weitergabe:
+          type: string
+          enum:
+            - intern
+            - mails
+        download_url:
+          type:
+            - string
+            - "null"
+          description: Signiert, 5 Minuten; bei Links die Adresse selbst
+        vorschau_url:
+          type:
+            - string
+            - "null"
+    TeamUebersicht:
+      type: object
+      properties:
+        kpi:
+          type: object
+          properties:
+            neue_kontakte_heute:
+              type: integer
+            ueberfaellig:
+              type: integer
+            ohne_zuweisung:
+              type: integer
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              user_id:
+                type: string
+                format: uuid
+              vorname:
+                type:
+                  - string
+                  - "null"
+              nachname:
+                type:
+                  - string
+                  - "null"
+              rolle:
+                type: string
+              offen:
+                type: integer
+              ueberfaellig:
+                type: integer
+              aktivitaet_7t:
+                type: integer
