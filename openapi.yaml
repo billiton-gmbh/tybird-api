@@ -518,7 +518,7 @@ tags:
 
       | **2.8.2** · 2026-12-09 · Offene Kontakte zuweisen: `GET /contacts?unassigned=true` (Leitung) und
       `POST /contacts/{id}/assign`; Tags (`GET /tags`, `POST|DELETE /contacts/{id}/tags`), `contact.nummer` in
-      `/tasks`, `participants` in `GET /chat/threads`, Push-Ruhezeit `ruhezeit` in `/notification-preferences`. |
+      `/tasks`, `participants` in `GET /chat/threads`, Infothek `archiv_ab` und `gesehen_von`, Push-Ruhezeit `ruhezeit` in `/notification-preferences`. |
 
       | **2.8.1** · 2026-12-09 · Hausberater dürfen Dokumente ihrer eigenen Kontakte freigeben
       (`PATCH /contacts/{id}/documents/{docId}/visibility`), `GET /chat/threads` liefert je Gespräch `contact` und
@@ -5800,6 +5800,15 @@ components:
             - string
             - "null"
           format: date-time
+        archiv_ab:
+          description: Ab dann im Archiv (bleibt sichtbar und suchbar).
+          type:
+            - string
+            - "null"
+          format: date-time
+        gesehen_von:
+          description: Zahl der Mitarbeitenden, die den Beitrag geöffnet haben (ohne Namen).
+          type: integer
         angeheftet:
           type: boolean
         archiviert:
