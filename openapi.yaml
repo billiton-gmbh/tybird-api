@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.9.0
+  version: 2.9.1
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -128,6 +128,8 @@ tags:
     description: "`[MITARBEITER]` Terminarten und eigene Termine."
   - name: Infothek
     description: "`[MITARBEITER]` Beiträge und Dateien der Infothek lesen."
+  - name: Berater-Seite
+    description: "`[ÖFFENTLICH]` und `[MITARBEITER]` Öffentliche Seite eines Beraters (Ziel des QR-Codes) und ihre Freigabe."
   - name: Mail
     description: "`[MITARBEITER]` Mails an Kontakte über das Postfach des CRM."
   - name: Team
@@ -515,6 +517,12 @@ tags:
       | Version |
 
       |---|
+
+      | **2.9.1** · 2026-12-09 · Termineinladung per Mail mit Kalenderdatei (`send_invite`, 422 `einladung_ohne_email`),
+      öffentliche Berater-Seite (`GET /public/berater/{slug}`, `POST /public/berater/{slug}/anfrage`, `GET|PUT
+      /me/berater-seite`, `karte_url` und `karte_erfassen_url` in `/me`), Visitenkarten-Scan (`POST /contacts/scan-card`),
+      Chat-Anhänge (`POST /chat/threads/{id}/attachments`, `POST /chat/attachments`, `attachment_ids`, `attachments` an
+      Nachrichten), neue Benachrichtigungsarten `task_due` und `infothek_new` (nur Glocke und Push, keine Mail). |
 
       | **2.9.0** · 2026-12-09 · Infothek-Lesezeichen (`PUT|DELETE /infothek/{id}/lesezeichen`, `gemerkt_am`,
       `?gemerkt=true`), Kontaktliste mit Filtern `angefordert`, `formular`, `kampagne` und Zählern (`GET /contacts/facets`),
@@ -1831,8 +1839,14 @@ paths:
               properties:
                 body:
                   type: string
-              required:
-                - body
+                  description: Darf leer sein, wenn `attachment_ids` gesetzt ist
+                attachment_ids:
+                  type: array
+                  maxItems: 5
+                  description: Vorher hochgeladene eigene Anhänge desselben Gesprächs
+                  items:
+                    type: string
+                    format: uuid
             example:
               body: Guten Tag, ich habe eine Frage.
       responses:
@@ -1920,6 +1934,133 @@ paths:
           $ref: "#/components/responses/F403"
         "500":
           $ref: "#/components/responses/F500"
+  /chat/threads/{id}/attachments:
+    post:
+      tags:
+        - Chat
+      operationId: uploadThreadAttachment
+      summary: Anhang hochladen [MITARBEITER]
+      description: >-
+        Erst hochladen, dann die Nachricht mit `attachment_ids` senden. Gespräch wie beim Antworten (fremd = 404).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Gespräch
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data_url
+              properties:
+                data_url:
+                  type: string
+                  description: data:<mime>;base64,... - JPEG, PNG, WebP, HEIC oder PDF, höchstens 10 MB
+                name:
+                  type: string
+                  description: Dateiname zum Anzeigen
+      responses:
+        "201":
+          description: Hochgeladen, noch keiner Nachricht zugeordnet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  mime:
+                    type: string
+                  size:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+        "413":
+          description: "`zu_gross` - über 10 MB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+        "422":
+          description: "`format` - Dateityp nicht erlaubt"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+  /chat/attachments:
+    post:
+      tags:
+        - Chat
+      operationId: uploadMyAttachment
+      summary: Anhang hochladen [KUNDE]
+      description: Für das eigene Gespräch; danach `POST /chat/messages` mit `attachment_ids`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data_url
+              properties:
+                data_url:
+                  type: string
+                  description: data:<mime>;base64,... - JPEG, PNG, WebP, HEIC oder PDF, höchstens 10 MB
+                name:
+                  type: string
+                  description: Dateiname zum Anzeigen
+      responses:
+        "201":
+          description: Hochgeladen, noch keiner Nachricht zugeordnet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  mime:
+                    type: string
+                  size:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+        "413":
+          description: "`zu_gross` - über 10 MB"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+        "422":
+          description: "`format` - Dateityp nicht erlaubt"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
   /chat/threads/{id}/messages:
     get:
       tags:
@@ -1984,8 +2125,14 @@ paths:
               properties:
                 body:
                   type: string
-              required:
-                - body
+                  description: Darf leer sein, wenn `attachment_ids` gesetzt ist
+                attachment_ids:
+                  type: array
+                  maxItems: 5
+                  description: Vorher hochgeladene eigene Anhänge desselben Gesprächs
+                  items:
+                    type: string
+                    format: uuid
             example:
               body: Guten Tag, ich habe eine Frage.
       responses:
@@ -2841,6 +2988,83 @@ paths:
       servers:
         - url: https://agrctimmaaoywlsuoglc.supabase.co/functions/v1/support/v1
           description: Support-API
+  /contacts/scan-card:
+    post:
+      tags:
+        - Kontakte
+      operationId: scanBusinessCard
+      summary: Visitenkarte lesen [MITARBEITER]
+      description: >-
+        Foto einer Visitenkarte -> Vorschlag für die Kontaktfelder. Das Bild wird nicht gespeichert. Leerer Körper:
+        400 ohne Erkennung (Verfügbarkeitsprüfung der App). HEIC vorher in JPEG wandeln.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data_url
+              properties:
+                data_url:
+                  type: string
+                  description: data:image/jpeg|png|webp|gif;base64,... höchstens 5 MB (base64)
+      responses:
+        "200":
+          description: Vorschlag; `sicher` sagt je Feld, ob es eindeutig gelesen wurde
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  vorschlag:
+                    type: object
+                    properties:
+                      anrede: {type: [string, "null"], enum: [Herr, Frau, null]}
+                      vorname: {type: [string, "null"]}
+                      nachname: {type: [string, "null"]}
+                      firma: {type: [string, "null"]}
+                      email: {type: [string, "null"]}
+                      phone_mobile: {type: [string, "null"]}
+                      phone_landline: {type: [string, "null"]}
+                      addr_street: {type: [string, "null"]}
+                      addr_house_no: {type: [string, "null"]}
+                      plz: {type: [string, "null"]}
+                      ort: {type: [string, "null"]}
+                  sicher:
+                    type: object
+                    additionalProperties:
+                      type: boolean
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "413":
+          description: "`zu_gross`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+        "422":
+          description: "`format` (Dateityp) oder `nicht_lesbar` (keine lesbare Karte)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+        "502":
+          description: "`erkennung_fehlgeschlagen` - bitte erneut versuchen"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+        "503":
+          description: "`nicht_eingerichtet`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
   /contacts/check-email:
     get:
       tags:
@@ -3258,6 +3482,316 @@ paths:
                       $ref: "#/components/schemas/Terminart"
         "401":
           $ref: "#/components/responses/F401"
+  /public/berater/{slug}:
+    get:
+      tags:
+        - Berater-Seite
+      operationId: getPublicAdvisorPage
+      summary: Öffentliche Berater-Seite [ÖFFENTLICH]
+      description: Ohne Anmeldung. Nur freigegebene Felder. 404, wenn unbekannt oder nicht freigeschaltet.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$"
+      responses:
+        "200":
+          description: Seite
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  slug:
+                    type: string
+                  name:
+                    type: string
+                  rolle:
+                    type:
+                      - string
+                      - "null"
+                  foto_url:
+                    type:
+                      - string
+                      - "null"
+                  telefon:
+                    type:
+                      - string
+                      - "null"
+                  email:
+                    type:
+                      - string
+                      - "null"
+                  text:
+                    type:
+                      - string
+                      - "null"
+                  mandant:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      logo:
+                        type:
+                          - string
+                          - "null"
+                      akzent:
+                        type:
+                          - string
+                          - "null"
+                      auf_akzent:
+                        type:
+                          - string
+                          - "null"
+                        description: Schriftfarbe auf dem Akzent
+                      webseite:
+                        type:
+                          - string
+                          - "null"
+                  terminwunsch:
+                    type: boolean
+        "404":
+          $ref: "#/components/responses/F404"
+  /public/berater/{slug}/anfrage:
+    post:
+      tags:
+        - Berater-Seite
+      operationId: postAdvisorPageRequest
+      summary: Terminwunsch oder Interessent erfassen [ÖFFENTLICH]
+      description: >-
+        Ohne Anmeldung. Legt den Kontakt beim Berater an (bekannte E-Mail im Mandanten: derselbe Kontakt) und eine
+        Aufgabe. `art: erfassen` = Formular „Interessent erfassen“ (Quelle Visitenkarte). Antwort immer 202, auch bei
+        unbekannter Seite und gefülltem Honigtopf `website`. Drossel: 5 je Stunde und Adresse, 3 je E-Mail.
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vorname
+                - nachname
+                - email
+                - datenschutz
+              properties:
+                art:
+                  type: string
+                  enum: [terminwunsch, erfassen]
+                  default: terminwunsch
+                vorname:
+                  type: string
+                  maxLength: 80
+                nachname:
+                  type: string
+                  maxLength: 80
+                email:
+                  type: string
+                  format: email
+                telefon:
+                  type:
+                    - string
+                    - "null"
+                plz:
+                  type:
+                    - string
+                    - "null"
+                  pattern: "^[0-9]{5}$"
+                nachricht:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 2000
+                datenschutz:
+                  type: boolean
+                  const: true
+                datenschutz_text:
+                  type: string
+                datenschutz_version:
+                  type: string
+                website:
+                  type: string
+                  description: Honigtopf, leer lassen
+      responses:
+        "202":
+          description: Angenommen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        "400":
+          description: "`validation_error` mit `feld`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+        "429":
+          description: "`rate_limited`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+  /me/berater-seite:
+    get:
+      tags:
+        - Berater-Seite
+      operationId: getMyAdvisorPage
+      summary: Eigene Berater-Seite [MITARBEITER]
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Stand (ohne Seite aktiv false, slug null)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  aktiv:
+                    type: boolean
+                  slug:
+                    type:
+                      - string
+                      - "null"
+                  url:
+                    type:
+                      - string
+                      - "null"
+                    description: Öffentliche Adresse, null solange nicht aktiv
+                  erfassen_url:
+                    type:
+                      - string
+                      - "null"
+                  anzeigename:
+                    type:
+                      - string
+                      - "null"
+                  rolle:
+                    type:
+                      - string
+                      - "null"
+                  foto_url:
+                    type:
+                      - string
+                      - "null"
+                  text:
+                    type:
+                      - string
+                      - "null"
+                  zeige_telefon:
+                    type: boolean
+                  zeige_email:
+                    type: boolean
+                  terminwunsch:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/F401"
+    put:
+      tags:
+        - Berater-Seite
+      operationId: putMyAdvisorPage
+      summary: Berater-Seite freischalten und bearbeiten [MITARBEITER]
+      description: >-
+        Alle Felder optional. Beim ersten Aufruf entsteht die Seite mit einem Slug aus dem Namen (aus, bis `aktiv:
+        true`). Slug vergeben: 409 `slug_vergeben`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                aktiv:
+                  type: boolean
+                slug:
+                  type: string
+                anzeigename:
+                  type:
+                    - string
+                    - "null"
+                rolle:
+                  type:
+                    - string
+                    - "null"
+                foto_url:
+                  type:
+                    - string
+                    - "null"
+                  description: https-Adresse
+                text:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 300
+                zeige_telefon:
+                  type: boolean
+                zeige_email:
+                  type: boolean
+                terminwunsch:
+                  type: boolean
+      responses:
+        "200":
+          description: Neuer Stand
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  aktiv:
+                    type: boolean
+                  slug:
+                    type:
+                      - string
+                      - "null"
+                  url:
+                    type:
+                      - string
+                      - "null"
+                    description: Öffentliche Adresse, null solange nicht aktiv
+                  erfassen_url:
+                    type:
+                      - string
+                      - "null"
+                  anzeigename:
+                    type:
+                      - string
+                      - "null"
+                  rolle:
+                    type:
+                      - string
+                      - "null"
+                  foto_url:
+                    type:
+                      - string
+                      - "null"
+                  text:
+                    type:
+                      - string
+                      - "null"
+                  zeige_telefon:
+                    type: boolean
+                  zeige_email:
+                    type: boolean
+                  terminwunsch:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "409":
+          $ref: "#/components/responses/F409"
   /appointments:
     get:
       tags:
@@ -3320,8 +3854,10 @@ paths:
       description: >-
         Für den Anfragenden. Ohne `end_at` gilt die Dauer der Terminart. Überschneidet sich der Termin mit einem
         eigenen bestätigten Termin: 409 `ueberschneidung` mit `termin`, außer `trotzdem: true`. Ein Eintrag im
-        Verlauf des Kontakts entsteht. `send_invite` ist vorgesehen, verschickt aber noch nichts (Antwort
-        `einladung_gesendet: false`), bis der Versand an Kunden freigegeben ist.
+        Verlauf des Kontakts entsteht. Mit `send_invite: true` geht eine Einladung mit Kalenderdatei (.ics) an die
+        E-Mail des Kontakts, über das Postfach des Anfragenden (Text: Vorlage des Mandanten, sonst Standardtext). Ohne
+        Kontakt oder ohne E-Mail: 422 `einladung_ohne_email`, es wird kein Termin angelegt. Scheitert nur der Versand,
+        bleibt der Termin (201, `einladung_gesendet: false`, `einladung_fehler`).
       security:
         - bearerAuth: []
       requestBody:
@@ -3376,6 +3912,9 @@ paths:
                     properties:
                       einladung_gesendet:
                         type: boolean
+                      einladung_fehler:
+                        type: string
+                        description: Nur wenn der Versand scheiterte, Grund von mail-senden
         "400":
           $ref: "#/components/responses/F400"
         "401":
@@ -3384,6 +3923,12 @@ paths:
           $ref: "#/components/responses/F404"
         "409":
           $ref: "#/components/responses/F409"
+        "422":
+          description: "`einladung_ohne_email` - Einladung gewünscht, aber kein Kontakt oder keine E-Mail"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
   /appointments/{id}:
     patch:
       tags:
@@ -4198,11 +4743,14 @@ components:
                   type:
                     - string
                     - "null"
-                  description: Öffentliche Visitenkarte; null = noch nicht eingerichtet
+                  description: >-
+                    Öffentliche Berater-Seite (BBH https://berater.buedenbender-hausbau.de/{slug}, sonst
+                    https://app.tybird.com/berater/{slug}); null = nicht freigeschaltet (`PUT /me/berater-seite`)
                 karte_erfassen_url:
                   type:
                     - string
                     - "null"
+                  description: "{karte_url}/erfassen - Formular „Interessent erfassen“ für den QR-Code vor Ort"
             - type: "null"
         advisor:
           description: Nur für Kunden
@@ -5197,6 +5745,28 @@ components:
                     - string
                     - "null"
             - type: "null"
+        attachments:
+          type: array
+          description: Anhänge der Nachricht; `url` ist 10 Minuten gültig
+          items:
+            $ref: "#/components/schemas/ChatAnhang"
+    ChatAnhang:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        mime:
+          type: string
+          enum: [image/jpeg, image/png, image/webp, image/heic, application/pdf]
+        size:
+          type: integer
+        url:
+          type:
+            - string
+            - "null"
     Gelesen:
       type: object
       properties:
@@ -5213,6 +5783,11 @@ components:
           format: uuid
         type:
           type: string
+          description: >-
+            Unter anderem `task_assigned`, `lead_assigned`, `chat_message`, `system`, `task_due` (Sammelhinweis um 7:30
+            Uhr Berlin: heute fällige Aufgaben, `link` /manager/aufgaben, Push-Daten ohne `id`) und `infothek_new` (neuer
+            Infothek-Beitrag, nur wenn die Redaktion „Benachrichtigen“ gesetzt hat; Push-Daten `{type: infothek, id:
+            <beitrag_id>, link: /manager/infothek/<id>}`). `task_due` und `infothek_new` kommen nie per Mail.
         title:
           type: string
         body:
