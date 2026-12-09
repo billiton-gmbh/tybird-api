@@ -3302,10 +3302,16 @@ paths:
                           type:
                             - string
                             - "null"
+                        html:
+                          type:
+                            - string
+                            - "null"
+                          description: Inhalt der Vorlage (HTML, mit Platzhaltern wie im CRM)
                         text:
                           type:
                             - string
                             - "null"
+                          description: Dieselbe Vorlage als Klartext für Vorschau und Bearbeiten in der App
                         kategorie:
                           type:
                             - string
@@ -3332,8 +3338,6 @@ paths:
               type: object
               required:
                 - contact_id
-                - betreff
-                - text
               properties:
                 contact_id:
                   type: string
@@ -3348,6 +3352,10 @@ paths:
                   type: string
                 text:
                   type: string
+                  description: Klartext; Leerzeile = neuer Absatz, Zeilenumbruch bleibt erhalten
+                html:
+                  type: string
+                  description: Statt text, wenn die App HTML schickt
                 vorlage_id:
                   type:
                     - string
@@ -3355,6 +3363,12 @@ paths:
                   format: uuid
                 infothek_datei_ids:
                   type: array
+                  items:
+                    type: string
+                    format: uuid
+                document_ids:
+                  type: array
+                  description: Dokumente des Kontakts als Anhang
                   items:
                     type: string
                     format: uuid
@@ -5055,7 +5069,10 @@ components:
             - string
             - "null"
           format: uuid
-          description: Aus `GET /lead-sources`; ohne Angabe die Quelle „manuell angelegt" des Mandanten
+          description: >-
+            Aus `GET /lead-sources`. Ohne Angabe die Quelle „Manuell" des Mandanten, falls der Anfragende sie wählen
+            darf, sonst 400 `quelle_fehlt` (bei Büdenbender dürfen Berater „Manuell" nicht wählen - die App schickt
+            immer eine Quelle mit)
         werbe_einwilligung:
           type: boolean
           default: false
@@ -5068,6 +5085,17 @@ components:
           type: string
           format: uuid
           description: Nur Manager und Admins
+        erste_aufgabe:
+          type: object
+          description: >-
+            Das CRM legt mit jedem neuen Kontakt eine erste Aufgabe an. Vorgabe „Erstkontakt aufnehmen", fällig
+            sofort.
+          properties:
+            title:
+              type: string
+            due_at:
+              type: string
+              format: date-time
     KontaktAenderung:
       type: object
       properties:
@@ -5367,6 +5395,9 @@ components:
             - string
             - "null"
           description: Signiert, 5 Minuten
+        sendbar:
+          type: boolean
+          description: Mindestens eine Datei darf an Kunden (weitergabe mails, kein Video, kein Link)
         arten:
           type: array
           description: Dateiarten im Beitrag
