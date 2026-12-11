@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.10.0
+  version: 2.11.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -130,6 +130,8 @@ tags:
     description: "`[MITARBEITER]` Beiträge und Dateien der Infothek lesen."
   - name: Berater-Seite
     description: "`[ÖFFENTLICH]` und `[MITARBEITER]` Öffentliche Seite eines Beraters (Ziel des QR-Codes) und ihre Freigabe."
+  - name: Angebote
+    description: "`[MITARBEITER]` Angebote lesen, erneut teilen, Rabatt freigeben. Anlegen und Ändern nur im Web."
   - name: Mail
     description: "`[MITARBEITER]` Mails an Kontakte über das Postfach des CRM."
   - name: Team
@@ -517,6 +519,11 @@ tags:
       | Version |
 
       |---|
+
+      | **2.11.0** · 2026-12-11 · Angebote in der App: `GET /offers` (eigene oder alle mit Kennzahlen), `GET
+      /offers/{id}` (aktuelle Fassung, Positionen, Rückmeldungen, PDF), `POST /offers/{id}/share` (erneut per Mail oder
+      als Link), `POST /offers/{id}/discount-approval` (Rabatt freigeben); `angebote` und `angebote_manager` in `GET
+      /me`; Benachrichtigungsart `offer_event` (Push `{type: offer, id}`, keine Mail). |
 
       | **2.10.0** · 2026-12-11 · Akte: `anfrage` (jüngster Formulareingang mit Feldern) und `qualifizierung` in `GET
       /contacts/{id}`, Formularfelder als `text` an Verlaufseinträgen vom Typ `created`; „Problem melden" aus der App
@@ -4552,6 +4559,271 @@ paths:
           $ref: "#/components/responses/F401"
         "404":
           $ref: "#/components/responses/F404"
+  /offers:
+    get:
+      tags:
+        - Angebote
+      operationId: listOffers
+      summary: Angebote auflisten [MITARBEITER]
+      description: >-
+        Angebote des Mandanten, neueste Änderung zuerst. Nur wenn `GET /me` `angebote: true` meldet (Modul `angebote`
+        und Freigabe `angebote.freigabe`), sonst 403 `angebote_kein_recht`. Hausberater sehen nur Angebote ihrer
+        Kontakte. Die App legt keine Angebote an und ändert keine Fassung; das geschieht im Web.
+
+
+        `scope=all` liefert zusätzlich `kennzahlen` und ist nur für die Rollen admin und manager erlaubt (sonst 403).
+        `scope=mine` (Vorgabe) zeigt nur Angebote, bei denen der Anfragende die Fachberatung ist.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: contact_id
+          in: query
+          required: false
+          description: Nur Angebote dieses Kontakts (dann gilt `scope` nicht, alle sichtbaren Angebote des Kontakts)
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: >-
+            Kommagetrennt: `offen` (versendet oder geöffnet), `entwurf`, `angenommen`, `abgelehnt`, `abgelaufen`,
+            `zurueckgezogen`, oder einzelne Werte von `status`.
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - mine
+              - all
+            default: mine
+        - name: search
+          in: query
+          required: false
+          description: Suche in Nummer, Titel und Kontaktname
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 100
+      responses:
+        "200":
+          description: Angebote
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AngebotKurz"
+                  kennzahlen:
+                    oneOf:
+                      - $ref: "#/components/schemas/AngebotKennzahlen"
+                      - type: "null"
+                required:
+                  - data
+                  - kennzahlen
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+  /offers/{id}:
+    get:
+      tags:
+        - Angebote
+      operationId: getOffer
+      summary: Ein Angebot mit aktueller Fassung, Positionen und Rückmeldungen [MITARBEITER]
+      description: >-
+        Kopf, aktuelle Fassung mit Positionen und Summen (genau das gespeicherte Ergebnis der Rechnung, keine zweite
+        Rechnung), alle Fassungen kurz, Ereignisse (neueste zuerst), Stand des Kundenlinks ohne Token, vorgemerkte
+        Wahlleistungen und Fragen des Kunden, offene Rabattfreigabe. `pdf_url` ist signiert und 5 Minuten gültig;
+        `null`, solange die Fassung nicht versendet ist.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Angebot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Angebot"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+  /offers/{id}/share:
+    post:
+      tags:
+        - Angebote
+      operationId: shareOffer
+      summary: Versendetes Angebot erneut teilen [MITARBEITER]
+      description: >-
+        Nur für die aktuelle, bereits versendete Fassung. Jedes Teilen erzeugt einen neuen persönlichen Link (gleiche
+        Fristen wie beim Versand) und erscheint in den Ereignissen und im Verlauf des Kontakts.
+
+
+        `kanal: email` schickt die Mail aus der Vorlage mit PDF und Link vom Postfach der Fachberatung an die
+        Kunden-Adresse. `kanal: link` gibt die volle Adresse zurück (zum Kopieren oder für das Teilen-Menü des
+        Telefons).
+
+
+        409 `angebot_nicht_versendet` (Fassung ist Entwurf), 409 `angebot_abgelaufen`, 409 `angebot_zurueckgezogen`,
+        422 `kunde_ohne_email` (nur `email`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kanal:
+                  type: string
+                  enum:
+                    - email
+                    - link
+              required:
+                - kanal
+      responses:
+        "200":
+          description: Geteilt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kanal:
+                    type: string
+                    enum:
+                      - email
+                      - link
+                  url:
+                    type:
+                      - string
+                      - "null"
+                    description: Nur bei `link`, etwa https://crm.buedenbender-hausbau.de/a/7Qx...
+                  empfaenger:
+                    type: array
+                    items:
+                      type: string
+                    description: Nur bei `email`
+                  gueltig_bis:
+                    type:
+                      - string
+                      - "null"
+                    format: date
+                  lesbar_bis:
+                    type:
+                      - string
+                      - "null"
+                    format: date
+                required:
+                  - kanal
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          $ref: "#/components/responses/F409"
+        "422":
+          description: "`kunde_ohne_email` - Kontakt hat keine E-Mail-Adresse"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Fehler"
+  /offers/{id}/discount-approval:
+    post:
+      tags:
+        - Angebote
+      operationId: decideOfferDiscount
+      summary: Rabatt freigeben oder ablehnen [MITARBEITER]
+      description: >-
+        Nur Rollen admin und manager (sonst 403). Entscheidet die offene Rabattanfrage der aktuellen Fassung. Die
+        Fachberatung bekommt eine Benachrichtigung. 409 `keine_offene_anfrage`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entscheidung:
+                  type: string
+                  enum:
+                    - frei
+                    - ab
+                grund:
+                  type:
+                    - string
+                    - "null"
+                  maxLength: 500
+              required:
+                - entscheidung
+      responses:
+        "200":
+          description: Entschieden
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - freigegeben
+                      - abgelehnt
+                required:
+                  - status
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          $ref: "#/components/responses/F409"
 components:
   securitySchemes:
     bearerAuth:
@@ -4738,6 +5010,473 @@ components:
             fehler: wartung
             meldung: Der Helpdesk ist kurz nicht erreichbar. Bitte später erneut senden.
   schemas:
+    AngebotKurz:
+      type: object
+      description: Ein Angebot in Listen. Beträge als Zahl mit zwei Nachkommastellen, in Euro, bei `positionen` netto.
+      properties:
+        id:
+          type: string
+          format: uuid
+        nummer:
+          type: string
+          examples:
+            - KL-2026-0015
+        nummer_anzeige:
+          type: string
+          description: Nummer der aktuellen Fassung, ab Fassung 2 mit Zusatz, etwa KL-2026-0015-V2
+        titel:
+          type: string
+          examples:
+            - Klassiker III
+        art:
+          type: object
+          properties:
+            schluessel:
+              type: string
+            name:
+              type: string
+            rechenweise:
+              type: string
+              enum:
+                - konfigurator
+                - positionen
+        status:
+          type: string
+          enum:
+            - entwurf
+            - versendet
+            - geoeffnet
+            - angenommen
+            - abgelehnt
+            - abgelaufen
+            - zurueckgezogen
+        contact:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type:
+                - string
+                - "null"
+        zustaendig:
+          type: object
+          properties:
+            id:
+              type:
+                - string
+                - "null"
+              format: uuid
+            name:
+              type:
+                - string
+                - "null"
+        version:
+          type: integer
+        summe_einmalig:
+          type:
+            - number
+            - "null"
+        summe_monatlich:
+          type:
+            - number
+            - "null"
+        gesamtpreis:
+          type:
+            - number
+            - "null"
+          description: Nur bei vollständiger Rechnung (Klassiker Festpreis)
+        gueltig_bis:
+          type:
+            - string
+            - "null"
+          format: date
+        versendet_am:
+          type:
+            - string
+            - "null"
+          format: date-time
+        oeffnungen:
+          type: integer
+        letztes_oeffnen:
+          type:
+            - string
+            - "null"
+          format: date-time
+        rabatt_offen:
+          type: boolean
+          description: Eine Rabattanfrage der aktuellen Fassung wartet auf Freigabe
+        updated_at:
+          type: string
+          format: date-time
+    AngebotKennzahlen:
+      type: object
+      description: Nur bei `scope=all` für admin und manager.
+      properties:
+        offen:
+          type: integer
+        volumen_einmalig:
+          type: number
+        volumen_monatlich:
+          type: number
+        angenommen_jahr:
+          type: integer
+        annahmequote:
+          type:
+            - number
+            - "null"
+          description: Anteil 0 bis 1 der im laufenden Jahr entschiedenen Angebote
+        laeuft_bald_ab:
+          type: integer
+        entwuerfe:
+          type: integer
+        kontingent:
+          description: Aktionskontingent (nur wenn der Mandant eines führt, BBH Klassiker)
+          oneOf:
+            - type: object
+              properties:
+                belegt:
+                  type: integer
+                grenze:
+                  type: integer
+                hinweis_ab:
+                  type: integer
+            - type: "null"
+    AngebotPosition:
+      type: object
+      properties:
+        schluessel:
+          type:
+            - string
+            - "null"
+        text:
+          type: string
+        gruppe:
+          type:
+            - string
+            - "null"
+        betrag:
+          type:
+            - number
+            - "null"
+          description: null = Betrag offen, Grund in `offen_grund`
+        auto:
+          type: boolean
+        menge:
+          type:
+            - number
+            - "null"
+        einheit:
+          type:
+            - string
+            - "null"
+        intervall:
+          type:
+            - string
+            - "null"
+          enum:
+            - einmalig
+            - monatlich
+            - jaehrlich
+            - null
+        einzelpreis:
+          type:
+            - number
+            - "null"
+        rabatt:
+          type:
+            - number
+            - "null"
+          description: Prozent
+        offen_grund:
+          type:
+            - string
+            - "null"
+    AngebotEreignis:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        art:
+          type: string
+          description: >-
+            erstellt, gespeichert, neue_fassung, warnungen_bestaetigt, rabatt_angefragt, rabatt_freigegeben,
+            rabatt_abgelehnt, zurueckgezogen, versendet, geoeffnet, pdf_geladen, frage, vorgemerkt, angenommen,
+            abgelehnt, abgelaufen, nachgefasst, link_widerrufen, geteilt
+        zeitpunkt:
+          type: string
+          format: date-time
+        version:
+          type:
+            - integer
+            - "null"
+          description: Fassung, zu der das Ereignis gehört
+        nutzer_name:
+          type:
+            - string
+            - "null"
+          description: null = der Kunde
+        daten:
+          type: object
+          description: >-
+            Je nach Art, unter anderem `empfaenger` (versendet), `kanal` (geteilt), `text` (frage),
+            `schluessel` (vorgemerkt), `name` (angenommen), `anzahl` und `geraet` (geoeffnet), `max_rabatt`.
+          additionalProperties: true
+    Angebot:
+      allOf:
+        - $ref: "#/components/schemas/AngebotKurz"
+        - type: object
+          properties:
+            fassung:
+              type: object
+              description: Die aktuelle Fassung
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                version:
+                  type: integer
+                nummer_anzeige:
+                  type: string
+                status:
+                  type: string
+                  enum:
+                    - entwurf
+                    - versendet
+                    - ersetzt
+                    - angenommen
+                angebotsdatum:
+                  type:
+                    - string
+                    - "null"
+                  format: date
+                gueltig_bis:
+                  type:
+                    - string
+                    - "null"
+                  format: date
+                versendet_am:
+                  type:
+                    - string
+                    - "null"
+                  format: date-time
+                vollstaendig:
+                  type: boolean
+                modell:
+                  oneOf:
+                    - type: object
+                      properties:
+                        schluessel:
+                          type: string
+                        name:
+                          type: string
+                    - type: "null"
+                beschreibung:
+                  type:
+                    - string
+                    - "null"
+                  description: Kurzzeile unter dem Preis, etwa „Technikfertig, Gründung bauseits" oder „Laufzeit 12 Monate"
+                positionen:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/AngebotPosition"
+                summe_einmalig:
+                  type: number
+                summe_monatlich:
+                  type: number
+                summe_jaehrlich:
+                  type: number
+                gesamtpreis:
+                  type:
+                    - number
+                    - "null"
+                preisbasis:
+                  type: string
+                  enum:
+                    - brutto
+                    - netto
+                  description: Klassiker inkl. MwSt. (brutto), Positionen netto zzgl. USt.
+                festpreisgarantie_monate:
+                  type:
+                    - integer
+                    - "null"
+                laufzeit_monate:
+                  type:
+                    - integer
+                    - "null"
+                pdf_url:
+                  type:
+                    - string
+                    - "null"
+                  description: Signiert, 5 Minuten gültig; null vor dem Versand
+                pdf_name:
+                  type:
+                    - string
+                    - "null"
+                  examples:
+                    - Angebot_KL-2026-0015_V1.pdf
+            fassungen:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  version:
+                    type: integer
+                  nummer_anzeige:
+                    type: string
+                  status:
+                    type: string
+                  versendet_am:
+                    type:
+                      - string
+                      - "null"
+                    format: date-time
+                  gesamtpreis:
+                    type:
+                      - number
+                      - "null"
+            link:
+              description: Stand des neuesten Kundenlinks der aktuellen Fassung (ohne Token)
+              oneOf:
+                - type: object
+                  properties:
+                    gueltig_bis:
+                      type:
+                        - string
+                        - "null"
+                      format: date
+                    lesbar_bis:
+                      type:
+                        - string
+                        - "null"
+                      format: date
+                    anzahl_oeffnen:
+                      type: integer
+                    erstes_oeffnen:
+                      type:
+                        - string
+                        - "null"
+                      format: date-time
+                    letztes_oeffnen:
+                      type:
+                        - string
+                        - "null"
+                      format: date-time
+                    widerrufen:
+                      type: boolean
+                    domain:
+                      type: string
+                      description: Anzeige ohne Token, etwa crm.buedenbender-hausbau.de/a/
+                - type: "null"
+            ereignisse:
+              type: array
+              items:
+                $ref: "#/components/schemas/AngebotEreignis"
+            vorgemerkt:
+              type: array
+              description: Vom Kunden vorgemerkte Wahlleistungen (nur Klassiker). Ändern den Preis nicht.
+              items:
+                type: object
+                properties:
+                  schluessel:
+                    type: string
+                  text:
+                    type: string
+                  betrag:
+                    type:
+                      - number
+                      - "null"
+                  am:
+                    type: string
+                    format: date-time
+            fragen:
+              type: array
+              items:
+                type: object
+                properties:
+                  text:
+                    type: string
+                  name:
+                    type:
+                      - string
+                      - "null"
+                  am:
+                    type: string
+                    format: date-time
+                  task_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+            angenommen:
+              oneOf:
+                - type: object
+                  properties:
+                    name:
+                      type: string
+                    funktion:
+                      type:
+                        - string
+                        - "null"
+                    zeitpunkt:
+                      type: string
+                      format: date-time
+                    verbindlich:
+                      type: boolean
+                      description: false = Auftragswunsch (BBH), true = verbindliche Annahme
+                - type: "null"
+            rabatt:
+              description: Neueste Rabattanfrage der aktuellen Fassung
+              oneOf:
+                - type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    status:
+                      type: string
+                      enum:
+                        - angefragt
+                        - freigegeben
+                        - abgelehnt
+                    max_rabatt:
+                      type: number
+                      description: Prozent
+                    grenze:
+                      type:
+                        - number
+                        - "null"
+                      description: Grenze ohne Freigabe in Prozent
+                    angefragt_von_name:
+                      type:
+                        - string
+                        - "null"
+                    angefragt_am:
+                      type: string
+                      format: date-time
+                    grund:
+                      type:
+                        - string
+                        - "null"
+                    betrifft:
+                      type:
+                        - string
+                        - "null"
+                      description: Kurztext der Positionen mit Rabatt, etwa „8 Lizenzen"
+                - type: "null"
+            darf:
+              type: object
+              properties:
+                teilen:
+                  type: boolean
+                  description: Aktuelle Fassung ist versendet, nicht abgelaufen, nicht zurückgezogen
+                rabatt_entscheiden:
+                  type: boolean
     Fehler:
       type: object
       properties:
@@ -4836,6 +5575,14 @@ components:
                     - string
                     - "null"
                   description: "{karte_url}/erfassen - Formular „Interessent erfassen“ für den QR-Code vor Ort"
+                angebote:
+                  type: boolean
+                  description: >-
+                    Angebote sichtbar (Modul `angebote` an und Person in `angebote.freigabe`). false = App blendet
+                    Reiter, Liste und Abschnitt auf Heute aus.
+                angebote_manager:
+                  type: boolean
+                  description: Darf alle Angebote mit Kennzahlen sehen und Rabatte freigeben (admin, manager)
             - type: "null"
         advisor:
           description: Nur für Kunden
@@ -5902,7 +6649,9 @@ components:
             Unter anderem `task_assigned`, `lead_assigned`, `chat_message`, `system`, `task_due` (Sammelhinweis um 7:30
             Uhr Berlin: heute fällige Aufgaben, `link` /manager/aufgaben, Push-Daten ohne `id`) und `infothek_new` (neuer
             Infothek-Beitrag, nur wenn die Redaktion „Benachrichtigen“ gesetzt hat; Push-Daten `{type: infothek, id:
-            <beitrag_id>, link: /manager/infothek/<id>}`). `task_due` und `infothek_new` kommen nie per Mail.
+            <beitrag_id>, link: /manager/infothek/<id>}`), `offer_event` (Kunde hat ein Angebot zum ersten Mal geöffnet,
+            eine Frage gestellt, etwas vorgemerkt oder angenommen; Rabatt wartet auf Freigabe; Push-Daten `{type: offer,
+            id: <angebot_id>}`). `task_due`, `infothek_new` und `offer_event` kommen nie per Mail.
         title:
           type: string
         body:
