@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.9.1
+  version: 2.10.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -517,6 +517,10 @@ tags:
       | Version |
 
       |---|
+
+      | **2.10.0** · 2026-12-11 · Akte: `anfrage` (jüngster Formulareingang mit Feldern) und `qualifizierung` in `GET
+      /contacts/{id}`, Formularfelder als `text` an Verlaufseinträgen vom Typ `created`; „Problem melden" aus der App
+      (`POST /feedback`, legt ein Ticket im Helpdesk an). |
 
       | **2.9.1** · 2026-12-09 · Termineinladung per Mail mit Kalenderdatei (`send_invite`, 422 `einladung_ohne_email`),
       öffentliche Berater-Seite (`GET /public/berater/{slug}`, `POST /public/berater/{slug}/anfrage`, `GET|PUT
@@ -2490,6 +2494,87 @@ paths:
           $ref: "#/components/responses/F404"
         "500":
           $ref: "#/components/responses/F500"
+  /feedback:
+    post:
+      tags:
+        - Support
+      operationId: sendAppFeedback
+      summary: Problem melden aus der App [MITARBEITER]
+      description: >-
+        Legt ein Ticket im Helpdesk an (Produkt tybird). Melder ist die angemeldete Person (Name, E-Mail, Rolle), Kunde
+        ihr aktiver Mandant. Höchstens 20 Meldungen je Person und Stunde. Ein leerer Body antwortet 400 (die App nutzt
+        das als Probe, ob es den Endpunkt gibt).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - art
+                - text
+              properties:
+                art:
+                  type: string
+                  enum:
+                    - fehler
+                    - frage
+                    - idee
+                text:
+                  type: string
+                  minLength: 3
+                  maxLength: 4000
+                titel:
+                  type: string
+                  minLength: 3
+                  maxLength: 80
+                  description: Ohne Titel bildet der Helpdesk ihn aus dem Text.
+                app:
+                  type: object
+                  description: Geht als Kontext ans Ticket.
+                  properties:
+                    version:
+                      type: string
+                    plattform:
+                      type: string
+                      examples:
+                        - ios
+                    geraet:
+                      type: string
+                    bildschirm:
+                      type: string
+            example:
+              art: fehler
+              text: Beim Speichern der Notiz dreht sich der Kreis endlos.
+              app:
+                version: 0.3.0
+                plattform: ios
+                geraet: iPhone 15
+                bildschirm: kontakt/notiz
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nummer:
+                    type: string
+                    examples:
+                      - T-1043
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+        "429":
+          description: Mehr als 20 Meldungen je Person und Stunde (`rate_limited`).
+        "503":
+          description: Helpdesk nicht eingerichtet (`nicht_eingerichtet`).
   /tickets:
     post:
       tags:
@@ -5186,6 +5271,36 @@ components:
                 type: string
               value:
                 type: string
+        anfrage:
+          description: >-
+            Jüngster Formulareingang (Webformular oder erneuter Eingang); null ohne Eingang. `felder` nur aus einer festen
+            Liste mit deutschen Labels (Nachricht, Katalog, Wunschhaus, Hausgröße, Budget, Wo bauen, Bauort, Beratungsart,
+            Beratung, Vertriebsbüro, Kontaktweg, Konfiguration, Summe, Haustypen, Wohnfläche, Grundstück, Geplanter
+            Baubeginn, Ausbaustufe, Vorqualifizierung), leere Werte weggelassen. Kontaktdaten und Technikfelder nie.
+          oneOf:
+            - type: "null"
+            - type: object
+              properties:
+                eingang_am:
+                  type: string
+                  format: date-time
+                formular:
+                  type:
+                    - string
+                    - "null"
+                  examples:
+                    - Eingang über Kontaktformular (/kontakt)
+                felder:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/LabelWert"
+        qualifizierung:
+          type: array
+          description: >-
+            Gefüllte Qualifizierungsfelder des Mandanten (Kategorie qualification) in dessen Reihenfolge. Ja/Nein-Felder
+            als „Ja" oder „Nein", Datum als TT.MM.JJJJ.
+          items:
+            $ref: "#/components/schemas/LabelWert"
     Aufgabe:
       type: object
       properties:
@@ -6308,6 +6423,13 @@ components:
             - "null"
         werbe_einwilligung:
           type: boolean
+    LabelWert:
+      type: object
+      properties:
+        label:
+          type: string
+        value:
+          type: string
     VerlaufEintrag:
       type: object
       properties:
@@ -6335,6 +6457,9 @@ components:
           type:
             - string
             - "null"
+          description: >-
+            Bei `created` aus einem Formular die Angaben als Zeilen „Label: Wert" (gleiche Liste wie `anfrage.felder`
+            in `GET /contacts/{id}`), sonst null.
         zeit:
           type: string
           format: date-time
