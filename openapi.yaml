@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.12.0
+  version: 2.13.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,14 @@ tags:
       | Version |
 
       |---|
+
+      | **2.13.0** · 2026-12-13 · Telefon, Tablet, Uhr: `GET /contacts/{id}/briefing`, `POST
+      /contacts/{id}/notes/summarize`, `GET /contacts/nearby`, `POST /appointments/{id}/check-in|check-out`;
+      `PATCH /contacts/{id}` mit `qualifizierung` und `referenzbesuch_erlaubt`; Gesprächsmodus `GET /offers/types`,
+      `GET /offers/catalog`, `POST /offers/calculate`, `POST /offers`, `PUT /offers/{id}/draft`, `POST
+      /offers/{id}/send`, `GET /offers/{id}` mit Art-ID, Preisstand und Eingabe; `GET /me` mit `briefing`,
+      `nearby`, `checkin`, `widgets`, `caller_id`, `kundenmodus`; Push mit `categoryId` je Art und neue Art
+      `appointment_briefing`. |
 
       | **2.12.0** · 2026-12-13 · Mail in der App lesen und beantworten: `mail_aktiv` in `GET /me` (Modul an, Schalter
       „Mail aktiv" und verbundenes eigenes Postfach), `GET /mail/inbox`, `GET /mail/messages/{id}`, `POST
@@ -3296,6 +3304,480 @@ paths:
           $ref: "#/components/responses/F401"
         "404":
           $ref: "#/components/responses/F404"
+  /contacts/nearby:
+    get:
+      tags:
+        - Kontakte
+      operationId: nearbyContacts
+      summary: Kontakte in der Nähe [MITARBEITER]
+      description: >-
+        2.13.0. Eigene Kontakte (Berater = Aufrufer, ohne verloren/tot/abgesagt) im Umkreis, dazu Referenzhäuser des
+        Mandanten, deren Bauherr dem Besuch zugestimmt hat (`referenzbesuch_erlaubt`). Genauigkeit = Mittelpunkt der
+        PLZ (`genauigkeit: plz`); der Standort wird nicht gespeichert. Referenzhaus: `id` und `name` nur, wenn der
+        Aufrufer den Kontakt sehen darf; `adresse` nur, wenn Bauort = Wohnort.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: lng
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: radius_km
+          in: query
+          schema:
+            type: number
+            default: 10
+            maximum: 30
+      responses:
+        "200":
+          description: Treffer, nach Entfernung sortiert (höchstens 100 Kontakte, 30 Referenzhäuser)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: [string, "null"] }
+                        plz: { type: string }
+                        ort: { type: [string, "null"] }
+                        stufe_name: { type: [string, "null"] }
+                        entfernung_km: { type: [number, "null"] }
+                  referenzhaeuser:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: [string, "null"], format: uuid }
+                        name: { type: [string, "null"] }
+                        plz: { type: string }
+                        ort: { type: [string, "null"] }
+                        adresse: { type: [string, "null"] }
+                        hausberater: { type: [string, "null"] }
+                        entfernung_km: { type: [number, "null"] }
+                  genauigkeit:
+                    type: string
+                    enum: [plz]
+                  radius_km: { type: number }
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+  /contacts/{id}/briefing:
+    get:
+      tags:
+        - Kontakte
+      operationId: contactBriefing
+      summary: Briefing vor dem Gespräch [MITARBEITER]
+      description: >-
+        2.13.0. Stand des Kontakts auf einen Blick. `zusammenfassung` = höchstens drei Sätze vom Sprachmodell, nicht
+        gespeichert (Zwischenspeicher höchstens 1 Stunde, ein neuer Verlaufseintrag macht ihn ungültig), null ohne
+        Modell. Ohne Telefonnummer, E-Mail und Preise. `?zusammenfassung=0` antwortet ohne Modellaufruf.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+        - name: appointment_id
+          in: query
+          description: Termin, für den das Briefing ist; sonst der nächste bestätigte Termin ab heute
+          schema:
+            type: string
+            format: uuid
+        - name: zusammenfassung
+          in: query
+          schema:
+            type: string
+            enum: ["0", "1"]
+      responses:
+        "200":
+          description: Briefing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contact:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: [string, "null"] }
+                      ort: { type: [string, "null"] }
+                  termin:
+                    type: [object, "null"]
+                    properties:
+                      id: { type: string, format: uuid }
+                      start_at: { type: string, format: date-time }
+                      end_at: { type: string, format: date-time }
+                      title: { type: string }
+                      location: { type: [string, "null"] }
+                  stufe:
+                    type: [object, "null"]
+                    properties:
+                      key: { type: string }
+                      name: { type: string }
+                      farbe: { type: [string, "null"] }
+                      index: { type: integer, description: 0-basiert }
+                      anzahl: { type: integer }
+                  naechster_schritt:
+                    type: [string, "null"]
+                    description: Nächste offene Aufgabe, sonst "Nächste Stufe - <Name>"
+                  zusammenfassung: { type: [string, "null"] }
+                  fragen:
+                    type: array
+                    maxItems: 5
+                    items: { type: string }
+                    description: Aus leeren Qualifizierungsfeldern
+                  offene_aufgaben:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        title: { type: string }
+                        due_at: { type: [string, "null"], format: date-time }
+                  verlauf:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      properties:
+                        art: { type: string }
+                        titel: { type: string }
+                        zeit: { type: string, format: date-time }
+                  erstellt_at: { type: string, format: date-time }
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /contacts/{id}/notes/summarize:
+    post:
+      tags:
+        - Kontakte
+      operationId: summarizeContactNote
+      summary: Notiz zusammenfassen [MITARBEITER]
+      description: >-
+        2.13.0. Speichert nichts. Liefert Stichpunkte und Vorschläge, die die App erst nach Bestätigung über
+        vorhandene Endpunkte übernimmt - Notiz `POST /contacts/{id}/notes` (art gespraech), Feld `PATCH
+        /contacts/{id}` mit `{qualifizierung - {feld - wert}}`, Stufe `PATCH /contacts/{id}/stage`, Aufgabe `POST
+        /tasks`. 503 `nicht_eingerichtet` ohne Modell, 502 `zusammenfassung_fehlgeschlagen`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/KontaktId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 20000 }
+      responses:
+        "200":
+          description: Vorschläge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stichpunkte:
+                    type: array
+                    items: { type: string }
+                  vorschlaege:
+                    type: array
+                    items:
+                      oneOf:
+                        - type: object
+                          description: Qualifizierungsfeld
+                          properties:
+                            id: { type: string }
+                            art: { type: string, enum: [feld] }
+                            ziel: { type: string, enum: [qualifizierung] }
+                            feld: { type: string }
+                            label: { type: string }
+                            wert: { type: [string, number, boolean] }
+                            wert_text: { type: string }
+                        - type: object
+                          properties:
+                            id: { type: string }
+                            art: { type: string, enum: [stufe] }
+                            stage: { type: string }
+                            name: { type: string }
+                        - type: object
+                          properties:
+                            id: { type: string }
+                            art: { type: string, enum: [aufgabe] }
+                            title: { type: string }
+                            due_at: { type: string, format: date-time }
+                            task_type: { type: string }
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /appointments/{id}/check-in:
+    post:
+      tags:
+        - Termine
+      operationId: appointmentCheckIn
+      summary: Termin beginnen [MITARBEITER]
+      description: >-
+        2.13.0. Nur der Berater des Termins (sonst 404). Speichert Uhrzeit und `vor_ort` (Vorgabe true), keine
+        Koordinaten, und schreibt einen Verlaufseintrag am Kontakt. Zweiter Aufruf ändert nichts. 409
+        `termin_abgesagt`, 503 `nicht_eingerichtet` vor der Wanderung.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                vor_ort: { type: boolean }
+      responses:
+        "200":
+          $ref: "#/components/responses/TerminCheck"
+        "404":
+          $ref: "#/components/responses/F404"
+  /appointments/{id}/check-out:
+    post:
+      tags:
+        - Termine
+      operationId: appointmentCheckOut
+      summary: Termin beenden [MITARBEITER]
+      description: >-
+        2.13.0. Wie check-in; ohne vorheriges check-in gilt der Terminbeginn. Verlaufseintrag mit Dauer.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                vor_ort: { type: boolean }
+      responses:
+        "200":
+          $ref: "#/components/responses/TerminCheck"
+        "404":
+          $ref: "#/components/responses/F404"
+  /offers/types:
+    get:
+      tags:
+        - Angebote
+      operationId: listOfferTypes
+      summary: Angebotsarten [MITARBEITER]
+      description: 2.13.0. Aktive Arten mit aktivem Preisstand (angebot_arten_liste). 403 ohne Angebote-Recht.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Arten
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        schluessel: { type: string }
+                        name: { type: string }
+                        untertitel: { type: [string, "null"] }
+                        rechenweise: { type: string, enum: [konfigurator, positionen] }
+                        preisstand_id: { type: [string, "null"], format: uuid }
+                        festpreisgarantie_monate: { type: [integer, "null"] }
+                        rabatt_grenze: { type: [number, "null"] }
+                        rabatt_stufen: { type: [array, "null"] }
+                        laufzeiten: { type: [array, "null"] }
+                        link_basis: { type: [string, "null"] }
+                        pakete: { type: array }
+        "403":
+          $ref: "#/components/responses/F403"
+  /offers/catalog:
+    get:
+      tags:
+        - Angebote
+      operationId: getOfferCatalog
+      summary: Katalog einer Art [MITARBEITER]
+      description: >-
+        2.13.0. angebot_katalog unverändert (art, preisstand, modelle, positionen mit preise, eingabefelder,
+        warnregeln, pakete, richtwerte) plus `bild_basis` (https-Adresse der Mandanten-Domain für relative
+        `bild_url`). Ohne preisstand_id der aktive.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: art_id
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: preisstand_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Katalog
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  bild_basis: { type: string }
+        "403":
+          $ref: "#/components/responses/F403"
+  /offers/calculate:
+    post:
+      tags:
+        - Angebote
+      operationId: calculateOffer
+      summary: Angebot rechnen [MITARBEITER]
+      description: >-
+        2.13.0. angebot_rechnen auf dem Server, speichert nichts. Die App rechnet selbst nichts. Ohne preisstand_id
+        der aktive Preisstand der Art.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [art_id]
+              properties:
+                art_id: { type: string, format: uuid }
+                preisstand_id: { type: string, format: uuid }
+                eingabe: { type: object }
+      responses:
+        "200":
+          description: Ergebnis von angebot_rechnen (positionen, summen, vollstaendig, fehler, offen, warnungen, ...)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/F400"
+        "403":
+          $ref: "#/components/responses/F403"
+  /offers/{id}/draft:
+    put:
+      tags:
+        - Angebote
+      operationId: saveOfferDraft
+      summary: Entwurf speichern [MITARBEITER]
+      description: >-
+        2.13.0. angebot_speichern. `stand` = updated_at beim Laden; weicht er ab, 409 `angebot_veraltet`. Gesperrte
+        Fassung 409 `angebot_fassung_gesperrt`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fassung_id, eingabe]
+              properties:
+                fassung_id: { type: string, format: uuid }
+                eingabe: { type: object }
+                stand: { type: [string, "null"], format: date-time }
+      responses:
+        "200":
+          description: Gespeichert
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  fassung_id: { type: string, format: uuid }
+                  updated_at: { type: string, format: date-time }
+                  ergebnis: { type: object }
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          $ref: "#/components/responses/F409"
+  /offers/{id}/send:
+    post:
+      tags:
+        - Angebote
+      operationId: sendOffer
+      summary: Angebot erstmals senden [MITARBEITER]
+      description: >-
+        2.13.0. Erster Versand der aktuellen Fassung über angebot-versenden (PDF, Sperre, Link, Mail aus dem Postfach
+        der Fachberatung an die Kunden-Adresse). `warnungen_bestaetigt: true` bestätigt vorher die Warnungen,
+        `bestaetigt` geht an den Mailversand durch. 409 `angebot_nicht_bereit` mit `details.gruende[]`, 409
+        `angebot_veraltet` (nicht die aktuelle Fassung), 422 `kunde_ohne_email`, 423 `sendesperre`, 207 Mail
+        fehlgeschlagen (Link erzeugt).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fassung_id]
+              properties:
+                fassung_id: { type: string, format: uuid }
+                warnungen_bestaetigt: { type: boolean }
+                bestaetigt: { type: boolean }
+      responses:
+        "200":
+          description: Versendet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  versendet: { type: boolean }
+                  empfaenger:
+                    type: array
+                    items: { type: string }
+                  link:
+                    type: [object, "null"]
+                    properties:
+                      url: { type: string }
+                      gueltig_bis: { type: [string, "null"], format: date }
+        "409":
+          $ref: "#/components/responses/F409"
+        "422":
+          $ref: "#/components/responses/F400"
   /contacts/{id}/calls:
     post:
       tags:
@@ -4822,6 +5304,46 @@ paths:
           $ref: "#/components/responses/F401"
         "403":
           $ref: "#/components/responses/F403"
+    post:
+      tags:
+        - Angebote
+      operationId: createOffer
+      summary: Angebot anlegen [MITARBEITER]
+      description: >-
+        2.13.0. angebot_anlegen (Kunde, Bauort, Fachberatung, Datum, Nummer vorbelegt). `start` = Teil-Eingabe, etwa
+        `{"modell" - "k3"}` oder `{"paket" - "crm_start"}`; leer = leer beginnen. 404 Kontakt unbekannt, 409
+        `angebot_kein_preisstand`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contact_id, art_id]
+              properties:
+                contact_id: { type: string, format: uuid }
+                art_id: { type: string, format: uuid }
+                start: { type: object }
+      responses:
+        "201":
+          description: Angelegt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  angebot_id: { type: string, format: uuid }
+                  fassung_id: { type: string, format: uuid }
+                  nummer: { type: string }
+                  eingabe: { type: object }
+                  ergebnis: { type: object }
+                  updated_at: { type: [string, "null"], format: date-time }
+        "403":
+          $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
   /offers/{id}:
     get:
       tags:
@@ -4829,6 +5351,8 @@ paths:
       operationId: getOffer
       summary: Ein Angebot mit aktueller Fassung, Positionen und Rückmeldungen [MITARBEITER]
       description: >-
+        2.13.0 zusätzlich `art.id`, `preisstand_id`, `fassung.eingabe` und `fassung.updated_at` (Entwurf im
+        Gesprächsmodus übernehmen, `stand` für `PUT /offers/{id}/draft`).
         Kopf, aktuelle Fassung mit Positionen und Summen (genau das gespeicherte Ergebnis der Rechnung, keine zweite
         Rechnung), alle Fassungen kurz, Ereignisse (neueste zuerst), Stand des Kundenlinks ohne Token, vorgemerkte
         Wahlleistungen und Fragen des Kunden, offene Rabattfreigabe. `pdf_url` ist signiert und 5 Minuten gültig;
@@ -5119,6 +5643,19 @@ components:
             error:
               code: folge_noetig
               message: Jede erledigte Aufgabe braucht einen Folgeschritt - oder die Entscheidung Gewonnen/Verloren.
+    TerminCheck:
+      description: Stand des Termins
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              checkin_at: { type: [string, "null"], format: date-time }
+              checkout_at: { type: [string, "null"], format: date-time }
+              vor_ort: { type: [boolean, "null"] }
+              dauer_minuten: { type: [integer, "null"] }
+              verlauf_id: { type: [string, "null"], format: uuid, description: null beim zweiten Aufruf }
     F500:
       description: Interner Fehler
       content:
@@ -5915,6 +6452,26 @@ components:
                     Rolle Mail darf, ein Admin die Person in Einstellungen › Postfächer auf „Mail aktiv" gestellt hat
                     und ihr eigenes Postfach verbunden ist (Zugangsdaten hinterlegt). Für Admins und Manager gilt
                     dasselbe. Fehlt das Feld (älterer Stand), entscheidet die App selbst.
+                briefing:
+                  type: boolean
+                  description: 2.13.0 - Briefing und Notiz zusammenfassen (alle Mitarbeitenden)
+                nearby:
+                  type: boolean
+                  description: 2.13.0 - In der Nähe (admin, manager, hausberater)
+                checkin:
+                  type: boolean
+                  description: 2.13.0 - Check-in/Check-out bei Terminen (admin, manager, hausberater)
+                widgets:
+                  type: boolean
+                  description: 2.13.0 - Widgets und Live-Aktivität
+                caller_id:
+                  type: boolean
+                  description: 2.13.0 - Anrufer-Erkennung, bleibt false (Phase 3)
+                kundenmodus:
+                  type: boolean
+                  description: >-
+                    2.13.0 - Gesprächsmodus am Tablet. true, wenn `angebote` und eine aktive Art mit Rechenweise
+                    konfigurator oder positionen und aktivem Preisstand existiert.
             - type: "null"
         advisor:
           description: Nur für Kunden
@@ -6983,7 +7540,15 @@ components:
             Infothek-Beitrag, nur wenn die Redaktion „Benachrichtigen“ gesetzt hat; Push-Daten `{type: infothek, id:
             <beitrag_id>, link: /manager/infothek/<id>}`), `offer_event` (Kunde hat ein Angebot zum ersten Mal geöffnet,
             eine Frage gestellt, etwas vorgemerkt oder angenommen; Rabatt wartet auf Freigabe; Push-Daten `{type: offer,
-            id: <angebot_id>}`). `task_due`, `infothek_new` und `offer_event` kommen nie per Mail.
+            id: <angebot_id>}`). `task_due`, `infothek_new` und `offer_event` kommen nie per Mail. 2.13.0:
+            `appointment_briefing` (30 Minuten vor einem bestätigten Termin an den Berater, Push-Daten `{type:
+            appointment, id: <termin_id>, contact_id}`, ohne Nummer, Notiz, Preis). Jeder Push trägt `categoryId` für
+            die Knöpfe auf Telefon und Uhr - task_assigned und task_due mit genau einer Aufgabe `aufgabe` (Push-Daten
+            `id` = Aufgabe), task_due Sammelhinweis `aufgaben`, chat_message `chat`, lead_assigned `kontakt`,
+            appointment_briefing `briefing`, offer_event `angebot` bzw. `rabatt` (Rabattanfrage), infothek_new
+            `infothek`; `contact_id` geht mit, wo bekannt. iOS (Expo) - `categoryId` an der Nachricht. Android (FCM) -
+            reine data-Nachricht `{title, message, body: JSON-String der Push-Daten, categoryId, channelId:
+            bbh_default}`, die expo-notifications mit Knöpfen anzeigt.
         title:
           type: string
         body:
@@ -7504,6 +8069,17 @@ components:
             - "null"
         werbe_einwilligung:
           type: boolean
+        qualifizierung:
+          type: object
+          description: >-
+            2.13.0. Qualifizierungsfelder des Mandanten nach `key` (contact_field_definitions, Kategorie
+            qualification), Wert je Feldtyp (Ja/Nein als boolean, Auswahl nur aus den Optionen), `null` leert. 400 bei
+            unbekanntem Feld oder ungültigem Wert. Vorschläge kommen aus `POST /contacts/{id}/notes/summarize`.
+          additionalProperties:
+            type: [string, number, boolean, "null"]
+        referenzbesuch_erlaubt:
+          type: boolean
+          description: 2.13.0 - Bauherr erlaubt Besuche am Haus (Referenzhaus in `GET /contacts/nearby`)
     LabelWert:
       type: object
       properties:
