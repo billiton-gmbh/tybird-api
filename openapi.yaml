@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.11.0
+  version: 2.12.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,11 @@ tags:
       | Version |
 
       |---|
+
+      | **2.12.0** · 2026-12-13 · Mail in der App lesen und beantworten: `mail_aktiv` in `GET /me` (Modul an, Schalter
+      „Mail aktiv" und verbundenes eigenes Postfach), `GET /mail/inbox`, `GET /mail/messages/{id}`, `POST
+      /mail/messages/{id}/contact`; `POST /mail` mit `antwort_auf`, `zitat` und `bestaetigt`, Versand aus dem eigenen
+      Postfach. |
 
       | **2.11.0** · 2026-12-11 · Angebote in der App: `GET /offers` (eigene oder alle mit Kennzahlen), `GET
       /offers/{id}` (aktuelle Fassung, Positionen, Rückmeldungen, PDF), `POST /offers/{id}/share` (erneut per Mail oder
@@ -4366,9 +4371,12 @@ paths:
       operationId: sendMail
       summary: Mail an einen Kontakt senden [MITARBEITER]
       description: >-
-        Reicht an den Mailversand des CRM durch (dasselbe Postfach, dieselben Regeln, Eintrag im Verlauf). Anhänge aus
-        der Infothek nur mit `weitergabe: mails`; eine interne Datei antwortet 400 `infothek_intern`. Fehlercodes
-        kommen unverändert aus dem Versand (zum Beispiel `kein_postfach`, `keine_empfaenger`, `mail_aus`).
+        Reicht an den Mailversand des CRM durch (dieselben Regeln, Eintrag im Verlauf). Ab 2.12.0 geht die Mail aus
+        dem eigenen verbundenen Postfach (bei `antwort_auf` aus dem Postfach, in dem die Mail ankam), sonst wie
+        bisher über den Absender des Mandanten. Anhänge aus der Infothek nur mit `weitergabe: mails`; eine interne
+        Datei antwortet 400 `infothek_intern`. Fehlercodes kommen unverändert aus dem Versand (zum Beispiel
+        `kein_absender`, `postfach_nicht_verbunden`, `tageslimit`, `antwort`). 409 `empfaenger_bestaetigen` trägt
+        `adressen` (Empfänger, die nicht am Kontakt stehen); erneut senden mit `bestaetigt: true`.
       security:
         - bearerAuth: []
       requestBody:
@@ -4413,6 +4421,20 @@ paths:
                   items:
                     type: string
                     format: uuid
+                antwort_auf:
+                  type: string
+                  format: uuid
+                  description: >-
+                    2.12.0: Antwort auf eine eingegangene Mail. Sie muss an `contact_id` hängen (sonst 400 `antwort`,
+                    vorher `POST /mail/messages/{id}/contact`). Ohne `betreff` wird „Re: …" gesetzt, ohne `an` geht die
+                    Antwort an den Absender. In-Reply-To und References setzt der Server.
+                zitat:
+                  type: boolean
+                  default: true
+                  description: "2.12.0, nur mit antwort_auf: Signatur und Zitat des Originals unter den Text setzen"
+                bestaetigt:
+                  type: boolean
+                  description: "2.12.0: Empfänger außerhalb des Kontakts bestätigt (nach 409 empfaenger_bestaetigen)"
       responses:
         "201":
           description: Versendet
@@ -4426,12 +4448,175 @@ paths:
                   gesendet_am:
                     type: string
                     format: date-time
+                  postfach_id:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                    description: 2.12.0 - Postfach, aus dem gesendet wurde; null = Absender des Mandanten
         "400":
           $ref: "#/components/responses/F400"
         "401":
           $ref: "#/components/responses/F401"
         "403":
           $ref: "#/components/responses/F403"
+        "404":
+          $ref: "#/components/responses/F404"
+        "409":
+          description: Empfänger außerhalb des Kontakts, erneut mit `bestaetigt` senden
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    $ref: "#/components/schemas/Fehler/properties/error"
+                  adressen:
+                    type: array
+                    items:
+                      type: string
+  /mail/inbox:
+    get:
+      tags:
+        - Mail
+      operationId: listMailInbox
+      summary: Posteingang [MITARBEITER]
+      description: >-
+        Eingegangene Mails aus den Postfächern, die der Anfragende sieht (das eigene und freigegebene Team-Postfächer),
+        neueste zuerst. Ist Mail für die Person nicht aktiv, ist die Liste leer. Blättern mit `vor` =
+        `naechste_vor` der vorigen Seite.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+        - name: vor
+          in: query
+          description: Nur Mails vor diesem Zeitpunkt
+          schema:
+            type: string
+            format: date-time
+        - name: ordner
+          in: query
+          schema:
+            type: string
+            enum:
+              - posteingang
+              - archiv
+            default: posteingang
+        - name: suche
+          in: query
+          description: Teil von Betreff, Absenderadresse oder Absendername
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "200":
+          description: Mails
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MailKurz"
+                  naechste_vor:
+                    type:
+                      - string
+                      - "null"
+                    format: date-time
+                    description: Für die nächste Seite als `vor`; null = keine weitere Seite
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+  /mail/messages/{id}:
+    get:
+      tags:
+        - Mail
+      operationId: getMailMessage
+      summary: Eine Mail lesen [MITARBEITER]
+      description: >-
+        Text, bereinigtes HTML, Anhänge und zugeordnete Kontakte. Den Text einer eingegangenen Mail holt der Server
+        beim ersten Öffnen aus dem Postfach; gelingt das nicht, ist `text` null und `text_fehler` nennt den Grund.
+        Sichtbar ist eine Mail aus den eigenen Postfächern oder eine, die an einem sichtbaren Kontakt hängt; sonst 404.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Mail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Mail"
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /mail/messages/{id}/contact:
+    post:
+      tags:
+        - Mail
+      operationId: assignMailToContact
+      summary: Mail einem Kontakt zuordnen [MITARBEITER]
+      description: >-
+        Hängt eine eingegangene Mail an einen Kontakt (Eintrag im Verlauf). Nötig, bevor man auf eine noch nicht
+        zugeordnete Mail antwortet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - contact_id
+              properties:
+                contact_id:
+                  type: string
+                  format: uuid
+      responses:
+        "200":
+          description: Zugeordnet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  contact_id:
+                    type: string
+                    format: uuid
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
         "404":
           $ref: "#/components/responses/F404"
   /users:
@@ -5010,6 +5195,146 @@ components:
             fehler: wartung
             meldung: Der Helpdesk ist kurz nicht erreichbar. Bitte später erneut senden.
   schemas:
+    MailKontakt:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type:
+            - string
+            - "null"
+          description: null, wenn der Anfragende den Kontakt nicht sieht
+    MailKurz:
+      type: object
+      description: Eine Mail im Posteingang
+      properties:
+        id:
+          type: string
+          format: uuid
+        betreff:
+          type:
+            - string
+            - "null"
+        vorschau:
+          type:
+            - string
+            - "null"
+        von_name:
+          type:
+            - string
+            - "null"
+        von_adresse:
+          type:
+            - string
+            - "null"
+        datum:
+          type: string
+          format: date-time
+        einordnung:
+          type:
+            - string
+            - "null"
+          description: Einordnung des CRM (zum Beispiel neu, kunde, automatisiert)
+        postfach_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        kontakte:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailKontakt"
+    Mail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        richtung:
+          type: string
+          enum:
+            - ein
+            - aus
+        betreff:
+          type:
+            - string
+            - "null"
+        von_name:
+          type:
+            - string
+            - "null"
+        von_adresse:
+          type:
+            - string
+            - "null"
+        an:
+          type: array
+          items:
+            type: string
+        cc:
+          type: array
+          items:
+            type: string
+        datum:
+          type: string
+          format: date-time
+        einordnung:
+          type:
+            - string
+            - "null"
+        postfach_id:
+          type:
+            - string
+            - "null"
+          format: uuid
+        text:
+          type:
+            - string
+            - "null"
+        html:
+          type:
+            - string
+            - "null"
+          description: Bereinigtes HTML (ohne Skripte, externe Bilder blockiert); null, wenn es keins gibt
+        text_fehler:
+          type:
+            - string
+            - "null"
+          description: Grund, wenn der Text nicht aus dem Postfach kam (zum Beispiel postfach_nicht_verbunden, weg)
+        anhaenge:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              dateiname:
+                type:
+                  - string
+                  - "null"
+              typ:
+                type:
+                  - string
+                  - "null"
+              groesse:
+                type:
+                  - integer
+                  - "null"
+              url:
+                type:
+                  - string
+                  - "null"
+                description: Signierter Link, 5 Minuten gültig; null, solange der Anhang noch nicht gespeichert ist
+        kontakte:
+          type: array
+          items:
+            $ref: "#/components/schemas/MailKontakt"
+        antwort_moeglich:
+          type: boolean
+          description: Eingegangen und mindestens einem Kontakt zugeordnet
     AngebotKurz:
       type: object
       description: Ein Angebot in Listen. Beträge als Zahl mit zwei Nachkommastellen, in Euro, bei `positionen` netto.
@@ -5583,6 +5908,13 @@ components:
                 angebote_manager:
                   type: boolean
                   description: Darf alle Angebote mit Kennzahlen sehen und Rabatte freigeben (admin, manager)
+                mail_aktiv:
+                  type: boolean
+                  description: >-
+                    Mail in der App (lesen, beantworten, senden). true nur, wenn Postfächer im Mandanten an sind, die
+                    Rolle Mail darf, ein Admin die Person in Einstellungen › Postfächer auf „Mail aktiv" gestellt hat
+                    und ihr eigenes Postfach verbunden ist (Zugangsdaten hinterlegt). Für Admins und Manager gilt
+                    dasselbe. Fehlt das Feld (älterer Stand), entscheidet die App selbst.
             - type: "null"
         advisor:
           description: Nur für Kunden
