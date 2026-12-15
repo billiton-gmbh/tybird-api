@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.13.0
+  version: 2.14.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,9 @@ tags:
       | Version |
 
       |---|
+
+      | **2.14.0** · 2026-12-15 · Dublettenprüfung: `GET /contacts/{id}` mit `dublettenpruefung`; Stufe und
+      Verkaufsergebnis antworten in der Prüfung mit 409 `dublettenpruefung`. |
 
       | **2.13.0** · 2026-12-13 · Telefon, Tablet, Uhr: `GET /contacts/{id}/briefing`, `POST
       /contacts/{id}/notes/summarize`, `GET /contacts/nearby`, `POST /appointments/{id}/check-in|check-out`;
@@ -3865,7 +3868,8 @@ paths:
 
 
         Fehlercodes (400/409): `stufe_unbekannt` (mit `stufen`), `keine_pipeline`, `abgeschlossen`, `grund_fehlt`,
-        `bemerkung_fehlt`, `wert_fehlt`, `vertragsdatum_fehlt`, `vertragsdatum_zukunft`.
+        `bemerkung_fehlt`, `wert_fehlt`, `vertragsdatum_fehlt`, `vertragsdatum_zukunft`, ab 2.14.0
+        `dublettenpruefung` (409: der Kontakt ist in der Dublettenprüfung, bis die Verwaltung entschieden hat).
       security:
         - bearerAuth: []
       parameters:
@@ -6937,6 +6941,12 @@ components:
             als „Ja" oder „Nein", Datum als TT.MM.JJJJ.
           items:
             $ref: "#/components/schemas/LabelWert"
+        dublettenpruefung:
+          type: boolean
+          description: >-
+            2.14.0. `true`, solange der Kontakt in der Dublettenprüfung ist (von Hand angelegt mit Treffer im
+            Mandanten). Bis die Verwaltung entschieden hat, sind Stufe und Verkaufsergebnis gesperrt; die App zeigt
+            die Knöpfe nicht. Entschieden wird im CRM.
     Aufgabe:
       type: object
       properties:
