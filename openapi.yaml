@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.13.0
+  version: 2.15.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,10 @@ tags:
       | Version |
 
       |---|
+
+      | **2.15.0** · 2026-12-15 · Infothek-Startseite je Rolle: `GET /infothek/seite` liefert die Seite der Rolle
+      fertig gefüllt (Bausteine `aufmacher`, `tuer`, `reihe`, `regal`, `liste`, je mit Beiträgen). Neues steht oben, neue
+      Türchen und Folgen kommen von allein dazu, gleich wie im Web-CRM. (2.14.0 ist die Dublettenprüfung.) |
 
       | **2.13.0** · 2026-12-13 · Telefon, Tablet, Uhr: `GET /contacts/{id}/briefing`, `POST
       /contacts/{id}/notes/summarize`, `GET /contacts/nearby`, `POST /appointments/{id}/check-in|check-out`;
@@ -4632,6 +4636,62 @@ paths:
                             - "null"
                   pagination:
                     $ref: "#/components/schemas/Seiten"
+        "401":
+          $ref: "#/components/responses/F401"
+        "403":
+          $ref: "#/components/responses/F403"
+  /infothek/seite:
+    get:
+      tags:
+        - Infothek
+      operationId: getInfothekSeite
+      summary: Startseite der Infothek für die eigene Rolle [MITARBEITER]
+      description: >-
+        Die Seite, die die Redaktion für die Rolle des Anfragenden angelegt hat, fertig gefüllt. Hat die Rolle keine
+        eigene Seite, kommt die Standardseite aus denselben Regeln (`eigene_seite: false`). Regeln: `aufmacher` zeigt
+        bis zu 4 Beiträge, angeheftete zuerst, dann ungeöffnete der letzten 14 Tage, dann die neuesten. `tuer` und
+        `reihe` zeigen alle Folgen einer Reihe, durchnummerierte nach `folge`, sonst die neuesten zuerst. `regal` zeigt
+        die Unterlagen (PDF), die neuesten zuerst. `liste` zeigt höchstens 12 Beiträge, die sonst nirgends stehen.
+        Leere Bausteine fehlen. Bei `tuer` ist das Türchen von heute die Folge mit dem jüngsten `erscheint_am`.
+        Nur wenn das Modul `infothek` an ist, sonst 403.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Startseite
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eigene_seite, tueren, bloecke]
+                properties:
+                  name:
+                    type:
+                      - string
+                      - "null"
+                    description: Name der Seite, `null` bei der Standardseite.
+                  eigene_seite:
+                    type: boolean
+                  tueren:
+                    type: integer
+                    description: Anzahl der Türchen im Kalender (24).
+                  bloecke:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, typ, titel, beitraege]
+                      properties:
+                        id:
+                          type: string
+                        typ:
+                          type: string
+                          enum: [aufmacher, tuer, reihe, regal, liste]
+                        titel:
+                          type: string
+                        beitraege:
+                          type: array
+                          items:
+                            $ref: "#/components/schemas/InfothekBeitragKurz"
         "401":
           $ref: "#/components/responses/F401"
         "403":
