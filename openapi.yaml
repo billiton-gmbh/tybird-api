@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.15.0
+  version: 2.16.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,10 @@ tags:
       | Version |
 
       |---|
+
+      | **2.16.0** · 2026-12-18 · Mit Büdi sprechen: `POST /assistent/verstehen` macht aus einem gesprochenen Satz
+      Kunde und Schritte (Notiz, Aufgabe, Termin, Zurückstellen, Erledigen, Stufe, gewonnen, verloren) und speichert
+      nichts. `PATCH /tasks/{id}` nimmt beim Zurückstellen `grund`. `/me` liefert `user.assistent`. |
 
       | **2.15.0** · 2026-12-15 · Infothek-Startseite je Rolle: `GET /infothek/seite` liefert die Seite der Rolle
       fertig gefüllt (Bausteine `aufmacher`, `tuer`, `reihe`, `regal`, `liste`, je mit Beiträgen). Neues steht oben, neue
@@ -1188,6 +1192,13 @@ paths:
                     - string
                     - "null"
                   format: date-time
+                grund:
+                  type: string
+                  maxLength: 500
+                  description: >-
+                    2.16.0. Grund beim Zurückstellen, nur zusammen mit `snoozed_until`. Steht im Aufgaben-Verlauf
+                    (wie im Web-CRM), nicht im Kontakt-Verlauf. 403, wenn die Aufgabe weder mir zugewiesen noch von
+                    mir angelegt ist.
                 description:
                   type:
                     - string
@@ -3528,6 +3539,113 @@ paths:
                             title: { type: string }
                             due_at: { type: string, format: date-time }
                             task_type: { type: string }
+        "400":
+          $ref: "#/components/responses/F400"
+        "401":
+          $ref: "#/components/responses/F401"
+        "404":
+          $ref: "#/components/responses/F404"
+  /assistent/verstehen:
+    post:
+      tags:
+        - Aufgaben
+      operationId: assistentVerstehen
+      summary: Gesprochenen Satz verstehen [MITARBEITER]
+      description: >-
+        2.16.0. Speichert nichts, auch den Satz nicht. Liefert den Kunden und Schritte, die die App vorliest bzw.
+        zeigt und erst nach Bestätigung über vorhandene Endpunkte schreibt - notiz `POST /contacts/{id}/notes`,
+        aufgabe `POST /tasks`, termin `POST /appointments` (ohne Termine in der App als Aufgabe mit Uhrzeit),
+        zurueckstellen `PATCH /tasks/{id}` mit `snoozed_until` und `grund`, erledigen `PATCH /tasks/{id}` mit
+        `status done` und `folge`, stufe/gewonnen/verloren `PATCH /contacts/{id}/stage`. Ein Kunde pro Satz. Ohne
+        `kontakt_id` sucht der Server unter den eigenen Kontakten; mehrdeutig -> `kontakt` null, `kandidaten` und
+        `rueckfrage`. `folge_noetig` true heißt - letzte offene Aufgabe, die App fragt nach dem nächsten Schritt.
+        `aufgabe_vermutet` true heißt - die Aufgabe war nicht eindeutig, die App zeigt die Wahl. 503
+        `nicht_eingerichtet`, 502 `nicht_verstanden`, 429 `zu_viele` (300 Sätze je Tag).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 2000 }
+                kontakt_id: { type: string, format: uuid, description: aus der Akte oder dem Durchgang }
+                task_id: { type: string, format: uuid, description: die Aufgabe, um die es gerade geht (Durchgang) }
+      responses:
+        "200":
+          description: Verstanden
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kontakt:
+                    oneOf:
+                      - type: object
+                        properties:
+                          id: { type: string, format: uuid }
+                          name: { type: string }
+                          ort: { type: [string, "null"] }
+                      - type: "null"
+                  kandidaten:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        ort: { type: [string, "null"] }
+                  schritte:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, art, vorlesen]
+                      properties:
+                        id: { type: string }
+                        art: { type: string, enum: [notiz, aufgabe, termin, zurueckstellen, erledigen, stufe, gewonnen, verloren] }
+                        vorlesen: { type: string, description: Satz zum Vorlesen und Anzeigen }
+                        text: { type: string, description: notiz }
+                        notiz_art: { type: string, enum: [notiz, telefonat, gespraech, vor_ort] }
+                        title: { type: string, description: aufgabe, termin }
+                        task_type: { type: string }
+                        due_at: { type: string, format: date-time }
+                        start_at: { type: string, format: date-time, description: termin }
+                        dauer_min: { type: integer }
+                        mit_uhrzeit: { type: boolean }
+                        task_id: { type: [string, "null"], format: uuid }
+                        task_title: { type: [string, "null"] }
+                        aufgabe_vermutet: { type: boolean }
+                        snoozed_until: { type: string, format: date-time }
+                        grund: { type: [string, "null"], description: zurueckstellen (Text) oder verloren (Schlüssel) }
+                        grund_name: { type: string }
+                        folge:
+                          oneOf:
+                            - type: object
+                              properties:
+                                title: { type: string }
+                                due_at: { type: string, format: date-time }
+                                task_type: { type: string }
+                                mit_uhrzeit: { type: boolean }
+                            - type: "null"
+                        folge_noetig: { type: boolean }
+                        stage: { type: string }
+                        name: { type: string }
+                        bemerkung: { type: [string, "null"] }
+                  offene_aufgaben:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        title: { type: string }
+                        due_at: { type: [string, "null"], format: date-time }
+                  nicht_moeglich:
+                    type: array
+                    items: { type: string }
+                  rueckfrage: { type: [string, "null"] }
         "400":
           $ref: "#/components/responses/F400"
         "401":
@@ -6536,6 +6654,16 @@ components:
                   description: >-
                     2.13.0 - Gesprächsmodus am Tablet. true, wenn `angebote` und eine aktive Art mit Rechenweise
                     konfigurator oder positionen und aktivem Preisstand existiert.
+                assistent:
+                  type: object
+                  description: >-
+                    2.16.0 - Sprach-Assistent je Mandant (bbh "Büdi" mit Bild). aktiv false blendet den Knopf aus.
+                    video_beitrag_id = Infothek-Beitrag mit dem Erklärvideo, am Knopf verlinkt.
+                  properties:
+                    aktiv: { type: boolean }
+                    name: { type: string }
+                    bild_url: { type: [string, "null"] }
+                    video_beitrag_id: { type: [string, "null"], format: uuid }
             - type: "null"
         advisor:
           description: Nur für Kunden
