@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.16.0
+  version: 2.17.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,12 @@ tags:
       | Version |
 
       |---|
+
+      | **2.17.0** · 2026-12-21 · Chat-Postfach: `GET /chat/threads` mit `sicht` (fuer_mich, eingang, alle, buedi,
+      erledigt), `zaehler` und je Gespräch `zustand`, `zustaendig`, `anliegen`, `rueckweg`, `wartet_minuten`; `POST
+      /chat/threads/{id}/uebernehmen|abgeben|erledigen|wieder-oeffnen|notizen|an-hausberater`, `GET
+      /chat/threads/{id}/verlauf`, `GET /chat/team`, `GET|PUT /chat/dienst`, `POST /chat/abwesenheit`, `DELETE
+      /chat/abwesenheit/{id}`. Mitteilungen aus dem Postfach tragen `metadata.aktionen`. |
 
       | **2.16.0** · 2026-12-18 · Mit Büdi sprechen: `POST /assistent/verstehen` macht aus einem gesprochenen Satz
       Kunde und Schritte (Notiz, Aufgabe, Termin, Zurückstellen, Erledigen, Stufe, gewonnen, verloren) und speichert
@@ -1938,10 +1944,18 @@ paths:
       summary: Posteingang [MITARBEITER]
       description: >-
         Gespräche, die der angemeldete Mitarbeiter sehen darf, zuletzt geändert zuerst. `unread=true` filtert
-        **innerhalb der Seite**; `total` zählt ungefiltert.
+        **innerhalb der Seite**; `total` zählt ungefiltert. Mit `sicht` (2.17.0) filtert das Postfach: `fuer_mich`
+        (mir zuständig und offen, dazu Neues ohne Zuständige), `eingang` (neu, niemand zuständig, älteste zuerst),
+        `alle` (alles Offene), `buedi` (ohne Anlass), `erledigt`. Dann liefert die Antwort `zaehler`.
       security:
         - bearerAuth: []
       parameters:
+        - name: sicht
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [fuer_mich, eingang, alle, buedi, erledigt]
         - name: status
           in: query
           required: false
@@ -1970,6 +1984,13 @@ paths:
                       $ref: "#/components/schemas/GespraechKurz"
                   pagination:
                     $ref: "#/components/schemas/Seiten"
+                  zaehler:
+                    description: Nur mit `sicht`.
+                    type: object
+                    properties:
+                      fuer_mich: {type: integer}
+                      eingang: {type: integer}
+                      alle: {type: integer}
         "401":
           $ref: "#/components/responses/F401"
         "403":
@@ -2271,6 +2292,173 @@ paths:
           $ref: "#/components/responses/F403"
         "500":
           $ref: "#/components/responses/F500"
+  /chat/threads/{id}/uebernehmen:
+    post:
+      tags: [Chat]
+      operationId: postfachUebernehmen
+      summary: Gespräch übernehmen [MITARBEITER]
+      description: Wer zuerst tippt, übernimmt. Ist schon jemand anderes zuständig, 409 `schon_uebernommen` mit `von_name`.
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: Übernommen, content: {application/json: {schema: {$ref: "#/components/schemas/PostfachErgebnis"}}}}
+        "404": {$ref: "#/components/responses/F404"}
+        "409": {description: schon_uebernommen}
+  /chat/threads/{id}/abgeben:
+    post:
+      tags: [Chat]
+      operationId: postfachAbgeben
+      summary: Gespräch an eine Kollegin abgeben [MITARBEITER]
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [user_id], properties: {user_id: {type: string, format: uuid}, notiz: {type: string}}}
+      responses:
+        "200": {description: Abgegeben, content: {application/json: {schema: {$ref: "#/components/schemas/PostfachErgebnis"}}}}
+        "422": {description: person_unbekannt}
+  /chat/threads/{id}/erledigen:
+    post:
+      tags: [Chat]
+      operationId: postfachErledigen
+      summary: Gespräch erledigen [MITARBEITER]
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grund]
+              properties:
+                grund: {type: string, enum: [beantwortet, kein_anliegen, spam, an_kundendienst, kontakt_hergestellt, an_hausberater]}
+      responses:
+        "200": {description: Erledigt, content: {application/json: {schema: {$ref: "#/components/schemas/PostfachErgebnis"}}}}
+  /chat/threads/{id}/wieder-oeffnen:
+    post:
+      tags: [Chat]
+      operationId: postfachWiederOeffnen
+      summary: Erledigtes Gespräch wieder öffnen [MITARBEITER]
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200": {description: In Arbeit, zuständig ist der Aufrufer, content: {application/json: {schema: {$ref: "#/components/schemas/PostfachErgebnis"}}}}
+  /chat/threads/{id}/notizen:
+    post:
+      tags: [Chat]
+      operationId: postfachNotiz
+      summary: Interne Notiz [MITARBEITER]
+      description: Für Kunden und Büdi unsichtbar. Erwähnte bekommen eine Mitteilung mit Push.
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [text], properties: {text: {type: string}, erwaehnt: {type: array, items: {type: string, format: uuid}, maxItems: 10}}}
+      responses:
+        "200": {description: Gespeichert}
+  /chat/threads/{id}/an-hausberater:
+    post:
+      tags: [Chat]
+      operationId: postfachAnHausberater
+      summary: An Hausberater übergeben [MITARBEITER]
+      description: >-
+        Hängt das Gespräch an den Kontakt (`kontakt_id`, wenn es noch keinen hat), nimmt den Hausberater des Kontakts
+        oder `hausberater_user_id` und legt bei ihm eine Rückruf-Aufgabe an (fällig nächster Werktag). Zustand danach
+        `beim_hausberater`. 422 `kontakt_fehlt` oder `hausberater_fehlt`.
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                kontakt_id: {type: string, format: uuid}
+                hausberater_user_id: {type: string, format: uuid}
+                notiz: {type: string}
+      responses:
+        "200": {description: Übergeben, content: {application/json: {schema: {$ref: "#/components/schemas/PostfachErgebnis"}}}}
+        "422": {description: kontakt_fehlt oder hausberater_fehlt}
+  /chat/threads/{id}/verlauf:
+    get:
+      tags: [Chat]
+      operationId: postfachVerlauf
+      summary: Verlauf der Zustände und interne Notizen [MITARBEITER]
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "200":
+          description: Ereignisse, älteste zuerst
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string, format: uuid}
+                        art: {type: string, enum: [anliegen, uebernommen, abgegeben, erledigt, wieder_offen, notiz, uebergeben, hb_angenommen, hb_ohne_reaktion, kontakt_hergestellt, erinnerung, vertretung_gerufen, rueckweg_gesendet, nicht_zugestellt, zustand]}
+                        am: {type: string, format: date-time}
+                        text: {type: [string, "null"]}
+                        person: {oneOf: [{$ref: "#/components/schemas/PersonKurz"}, {type: "null"}]}
+                        an: {oneOf: [{$ref: "#/components/schemas/PersonKurz"}, {type: "null"}]}
+  /chat/team:
+    get:
+      tags: [Chat]
+      operationId: postfachTeam
+      summary: Mitarbeitende für Abgeben und Erwähnen [MITARBEITER]
+      security: [{bearerAuth: []}]
+      responses:
+        "200": {description: Online-Team zuerst, dann alphabetisch (id, name, avatar_url, rolle, online_team)}
+  /chat/dienst:
+    get:
+      tags: [Chat]
+      operationId: postfachDienst
+      summary: Chat-Dienst (Wochenplan, heute, Abwesenheiten) [MITARBEITER]
+      security: [{bearerAuth: []}]
+      responses:
+        "200": {description: "{heute: 1-7, tage: [{wochentag, person, vertretung}], abwesend: [{id, person, von, bis}]}"}
+    put:
+      tags: [Chat]
+      operationId: postfachDienstSetzen
+      summary: Wochenplan setzen [LEITUNG]
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tage: {type: array, items: {type: object, properties: {wochentag: {type: integer, minimum: 1, maximum: 7}, user_id: {type: string, format: uuid}, vertretung_user_id: {type: [string, "null"], format: uuid}}}}
+      responses:
+        "200": {description: Plan wie GET}
+        "403": {description: Nur Leitung}
+  /chat/abwesenheit:
+    post:
+      tags: [Chat]
+      operationId: postfachAbwesend
+      summary: Abwesend melden (eigene; Leitung auch für andere) [MITARBEITER]
+      security: [{bearerAuth: []}]
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [von, bis], properties: {von: {type: string, format: date}, bis: {type: string, format: date}, user_id: {type: string, format: uuid}}}
+      responses:
+        "201": {description: Angelegt}
+  /chat/abwesenheit/{id}:
+    delete:
+      tags: [Chat]
+      operationId: postfachAbwesendLoeschen
+      summary: Abwesenheit löschen [MITARBEITER]
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        "204": {description: Gelöscht}
   /notifications:
     get:
       tags:
@@ -7556,9 +7744,71 @@ components:
                 enum:
                   - advisor
                   - online_team
+    PersonKurz:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: [string, "null"]}
+    PostfachErgebnis:
+      type: object
+      properties:
+        ok: {type: boolean}
+        zustand: {type: string}
+        zustaendig_user_id: {type: [string, "null"], format: uuid}
     GespraechKurz:
       type: object
       properties:
+        zustand:
+          description: Postfach-Zustand (2.17.0). Nur `neu` ruft einen Menschen.
+          type: string
+          enum: [buedi, neu, in_arbeit, wartet, beim_hausberater, erledigt]
+        zustand_seit: {type: string, format: date-time}
+        wartet_minuten:
+          description: Minuten seit `neu`, sonst null. Ab 15 rot.
+          type: [integer, "null"]
+        zustaendig:
+          oneOf:
+            - $ref: "#/components/schemas/PersonKurz"
+            - type: "null"
+        faellig_am: {type: [string, "null"], format: date-time}
+        erledigt_grund: {type: [string, "null"]}
+        vermerk:
+          description: z. B. "Hausberater gewünscht", "Hausberater ohne Reaktion".
+          type: [string, "null"]
+        rueckweg:
+          oneOf:
+            - type: object
+              properties:
+                kanal: {type: string, enum: [email, whatsapp, telefon]}
+                wert: {type: [string, "null"]}
+            - type: "null"
+        zustellung: {type: [string, "null"], enum: [zugestellt, nicht_zugestellt, null]}
+        herkunft: {type: string, enum: [crm, maschine]}
+        besucher:
+          type: object
+          properties:
+            plz: {type: [string, "null"]}
+            letzte_frage: {type: [string, "null"]}
+            projektcode: {type: [string, "null"]}
+            chat_url: {type: [string, "null"]}
+        anliegen:
+          description: Offene Anliegen (Lead-Typen aus Büdi 2.0 plus `kundennachricht`).
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              art:
+                type: string
+                enum: [entwurf_gespeichert, haeuser_auswahl, unterlagen, budget_check, preis_angefragt,
+                  grundstuecks_check, expertenfrage, rueckruf, beratungstermin, bestandskunde, kundennachricht]
+              zustaendig:
+                oneOf:
+                  - $ref: "#/components/schemas/PersonKurz"
+                  - type: "null"
+              faellig_am: {type: [string, "null"], format: date-time}
+              angaben: {type: object}
+              seit: {type: string, format: date-time}
         id:
           type: string
           format: uuid
