@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.16.0
+  version: 2.17.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,11 @@ tags:
       | Version |
 
       |---|
+
+      | **2.17.0** · 2026-12-21 · Bauvorhaben mit Straße: `GET /contacts/{id}` liefert `bauort` (`strasse`, `plz`,
+      `ort`), die Info-Zeile „Bauort" nennt die Straße mit. `PATCH /contacts/{id}` nimmt `bau_strasse`, `bau_plz`
+      (fünf Ziffern) und `bau_ort`. `POST /offers` belegt `bauort.strasse` aus dem Kontakt vor. `GET /contacts/nearby`
+      zeigt beim Referenzhaus die Bau-Straße als `adresse`. |
 
       | **2.16.0** · 2026-12-18 · Mit Büdi sprechen: `POST /assistent/verstehen` macht aus einem gesprochenen Satz
       Kunde und Schritte (Notiz, Aufgabe, Termin, Zurückstellen, Erledigen, Stufe, gewonnen, verloren) und speichert
@@ -6938,6 +6943,18 @@ components:
           type:
             - boolean
             - "null"
+        bauort:
+          description: >-
+            2.17.0 - das Bauvorhaben (nicht die Wohnadresse), nur in der Akte. `strasse` ist Straße mit Nummer oder
+            Flurstück, wie im Angebot.
+          type: object
+          properties:
+            strasse:
+              type: [string, "null"]
+            plz:
+              type: [string, "null"]
+            ort:
+              type: [string, "null"]
         kampagne:
           description: Werbe-Herkunft (UTM) des Kontakts, nur in der Akte.
           type: object
@@ -8278,6 +8295,17 @@ components:
         referenzbesuch_erlaubt:
           type: boolean
           description: 2.13.0 - Bauherr erlaubt Besuche am Haus (Referenzhaus in `GET /contacts/nearby`)
+        bau_strasse:
+          type: [string, "null"]
+          maxLength: 200
+          description: 2.17.0 - Straße oder Flurstück des Bauvorhabens. Leer oder `null` leert.
+        bau_plz:
+          type: [string, "null"]
+          pattern: "^[0-9]{5}$"
+          description: 2.17.0 - PLZ des Bauvorhabens, genau fünf Ziffern. Leer oder `null` leert.
+        bau_ort:
+          type: [string, "null"]
+          description: 2.17.0 - Ort des Bauvorhabens. Leer oder `null` leert.
     LabelWert:
       type: object
       properties:
