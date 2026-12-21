@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.17.0
+  version: 2.18.0
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -520,7 +520,7 @@ tags:
 
       |---|
 
-      | **2.17.0** · 2026-12-21 · Bauvorhaben mit Straße: `GET /contacts/{id}` liefert `bauort` (`strasse`, `plz`,
+      | **2.18.0** · 2026-12-21 · Bauvorhaben mit Straße: `GET /contacts/{id}` liefert `bauort` (`strasse`, `plz`,
       `ort`), die Info-Zeile „Bauort" nennt die Straße mit. `PATCH /contacts/{id}` nimmt `bau_strasse`, `bau_plz`
       (fünf Ziffern) und `bau_ort`. `POST /offers` belegt `bauort.strasse` aus dem Kontakt vor. `GET /contacts/nearby`
       zeigt beim Referenzhaus die Bau-Straße als `adresse`. |
@@ -6945,7 +6945,7 @@ components:
             - "null"
         bauort:
           description: >-
-            2.17.0 - das Bauvorhaben (nicht die Wohnadresse), nur in der Akte. `strasse` ist Straße mit Nummer oder
+            2.18.0 - das Bauvorhaben (nicht die Wohnadresse), nur in der Akte. `strasse` ist Straße mit Nummer oder
             Flurstück, wie im Angebot.
           type: object
           properties:
@@ -8298,14 +8298,14 @@ components:
         bau_strasse:
           type: [string, "null"]
           maxLength: 200
-          description: 2.17.0 - Straße oder Flurstück des Bauvorhabens. Leer oder `null` leert.
+          description: 2.18.0 - Straße oder Flurstück des Bauvorhabens. Leer oder `null` leert.
         bau_plz:
           type: [string, "null"]
           pattern: "^[0-9]{5}$"
-          description: 2.17.0 - PLZ des Bauvorhabens, genau fünf Ziffern. Leer oder `null` leert.
+          description: 2.18.0 - PLZ des Bauvorhabens, genau fünf Ziffern. Leer oder `null` leert.
         bau_ort:
           type: [string, "null"]
-          description: 2.17.0 - Ort des Bauvorhabens. Leer oder `null` leert.
+          description: 2.18.0 - Ort des Bauvorhabens. Leer oder `null` leert.
     LabelWert:
       type: object
       properties:
