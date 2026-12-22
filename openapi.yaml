@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: tybird API
-  version: 2.16.0
+  version: 2.18.1
   summary: "Schnittstellen von tybird: App-API, Support-API und MCP-Server für Claude."
   description: >
     # tybird API
@@ -519,6 +519,10 @@ tags:
       | Version |
 
       |---|
+
+      | **2.18.1** · 2026-12-22 · Zurückgestellte Aufgaben zählen mit ihrem Zielzeitpunkt: `naechste_aufgabe.due_at` und
+      `sort=next_task` in der Kontaktliste, `offene_aufgaben` im Briefing, `ueberfaellig` in der Teamübersicht und die
+      Mitteilung `task_due`. `GET /tasks` liefert `due_at` und `snoozed_until` unverändert. |
 
       | **2.16.0** · 2026-12-18 · Mit Büdi sprechen: `POST /assistent/verstehen` macht aus einem gesprochenen Satz
       Kunde und Schritte (Notiz, Aufgabe, Termin, Zurückstellen, Erledigen, Stufe, gewonnen, verloren) und speichert
@@ -6832,6 +6836,9 @@ components:
                     - string
                     - "null"
                   format: date-time
+                  description: |
+                    Wann die Aufgabe ansteht: der Zielzeitpunkt, solange sie zurückgestellt ist, sonst die
+                    Fälligkeit. Die gespeicherte Fälligkeit steht an der Aufgabe selbst (`/tasks`).
             - type: "null"
         vorgang_beendet:
           type: boolean
@@ -7023,6 +7030,9 @@ components:
                     - string
                     - "null"
                   format: date-time
+                  description: |
+                    Wann die Aufgabe ansteht: der Zielzeitpunkt, solange sie zurückgestellt ist, sonst die
+                    Fälligkeit. Die gespeicherte Fälligkeit steht an der Aufgabe selbst (`/tasks`).
             - type: "null"
         vorgang_beendet:
           type: boolean
